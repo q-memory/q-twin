@@ -6,6 +6,7 @@ from fastapi import APIRouter, Request
 import engine
 from engine.db import ping
 from engine.errors import EngineError
+from qmemory_sim import calibration
 
 router = APIRouter()
 API_VERSION = "1"
@@ -22,5 +23,5 @@ def health(request: Request) -> dict:
         "db": "ok",
         "workers_alive": 0,   # counted from the worker table when the worker exists
         "queue_length": 0,    # counted from the job table when the queue exists
-        "calibration_methods": ["ideal"],
+        "calibration_methods": calibration.available_methods(),  # built in or installed as a plug-in
     }

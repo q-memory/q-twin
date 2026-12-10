@@ -18,7 +18,7 @@ def test_health_reports_the_engine(client, auth):
         "db": "ok",
         "workers_alive": 0,
         "queue_length": 0,
-        "calibration_methods": ["ideal"],
+        "calibration_methods": ["ideal", "local_variance"],  # no calibration plug-in is installed here
     }
 
 
@@ -41,3 +41,11 @@ def test_ping_is_true_on_a_real_database(database_url):
 
 def test_ping_is_false_when_nothing_answers():
     assert ping(make_engine(dev_settings().database_url)) is False
+
+
+def test_health_lists_an_installed_calibration_plugin(client, auth, monkeypatch):
+    from qmemory_sim import calibration
+
+    monkeypatch.setattr(calibration, "available_methods", lambda: ["ideal", "local_variance", "company"])
+    answer = client.get("/v1/health", headers=auth)
+    assert answer.json()["calibration_methods"] == ["ideal", "local_variance", "company"]
