@@ -1,0 +1,20 @@
+# Made-up example numbers. None is a real chip's.
+chip:
+  paths_mzis_heaters: {label: "Paths, MZIs, heaters", value: "16, 120, 240", status: calculated, source: "made-up example: Clements count for 16 modes"}
+  coupler_spread_pct: {label: "Coupler split spread", value: [1, 3], unit: "± %", status: target + inference, source: "made-up example"}
+  path_matching_um: {label: "Path matching", value: 50, unit: µm, status: target, source: "made-up example"}
+optics:
+  loss_per_mzi_db: {label: "Loss per MZI", value: 0.15, unit: dB, status: target, source: "made-up example"}
+  edge_coupler_db: {label: "Edge coupler, per facet", value: 2.0, unit: dB, status: literature, source: "made-up example", corners: {best: 1.2, weak: 3.0}}
+  mesh_loss_db: {label: "Mesh loss, 16 deep", value: 2.4, unit: dB, status: calculated, source: "made-up example: 16 × 0.15 dB"}
+  fibre_to_fibre_db: {label: "Fibre to fibre", value: 6.6, unit: dB, status: calculated, source: "made-up example: loss budget total"}
+heaters:
+  p_pi_standard_mW: {label: "Pπ, standard heater", value: [20, 40], unit: mW, distribution: uniform, status: literature, source: "made-up example"}
+  safe_power_standard_mW: {label: "Safe power, standard heater", value: 80, unit: mW, status: target, source: "made-up example"}
+  crosstalk_neighbour_pct: {label: "Heater crosstalk, neighbour", value: 5, unit: "% of self", status: target + inference, source: "made-up example"}
+  driver: {label: "Driver", value: "256 channels, 16 bit", status: target, source: "made-up example"}
+loss_budget:
+  edge_in: {label: "Edge coupler in", value: 2.0, unit: dB, status: literature, source: "made-up example"}
+  mesh_16: {label: "Mesh, 16 deep × 0.15 dB", value: 2.4, unit: dB, status: target, source: "made-up example"}
+  edge_out_splices: {label: "Edge coupler out + splices", value: 2.2, unit: dB, status: target, source: "made-up example"}
+  total: {label: "Total, fibre to fibre", value: 6.6, unit: dB, total: true, status: calculated, source: "made-up example: sum"}

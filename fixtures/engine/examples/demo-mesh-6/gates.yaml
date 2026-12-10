@@ -1,0 +1,6 @@
+# Made-up example gates.
+gates:
+  - {id: G1, name: fibre-to-fibre loss, threshold: "≤ 4 dB", metric: S-1 fibre to fibre, study: S-1, status: target, source: "made-up example"}
+  - {id: G2, name: calibration error, threshold: "< 1 %", metric: "amplitude error, mean", study: S-2, status: target, source: "made-up example"}
+  - {id: G3, name: HOM visibility, threshold: "≥ 90 %", metric: visibility, study: S-3, status: target, source: "made-up example"}
+  - {id: G4, name: settling time, threshold: "≤ 2 ms", metric: heater settling, study: S-5, status: target, source: "made-up example"}

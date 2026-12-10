@@ -1,0 +1,3 @@
+# Made-up example bench.
+detectors:
+  snspd: {label: "Detectors", value: "6 SNSPD ≥ 85 %", status: literature, source: "made-up example"}

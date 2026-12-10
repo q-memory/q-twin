@@ -1,0 +1,101 @@
+"""Settings of the engine, read from the environment and nowhere else.
+
+Every private value is a setting: the database, the service token, the data folder. The repository holds
+`.env.example` with development values only. `load_settings` collects every problem and reports them
+together, and in production it refuses values that are unsafe.
+"""
+from __future__ import annotations
+
+import os
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ENVIRONMENTS = ("development", "production")
+HOST_MODES = ("public", "private")
+TOKEN_MIN = 32
+
+
+class ConfigError(Exception):
+    """One or more settings are missing or unsafe. The message lists them all."""
+
+
+@dataclass(frozen=True)
+class Settings:
+    env: str
+    database_url: str = field(repr=False)
+    token: str = field(repr=False)
+    token_next: str | None = field(repr=False)
+    data: Path
+    sources_file: Path | None
+    host_mode: str
+    worker_slots: int
+    worker_cores: int
+    worker_heartbeat_s: int
+    sentry_dsn: str = field(repr=False)
+    sentry_environment: str
+
+    @property
+    def production(self) -> bool:
+        return self.env == "production"
+
+
+def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
+    e = os.environ if environ is None else environ
+    errors: list[str] = []
+
+    def get(name: str, default: str = "") -> str:
+        return e.get(name, default).strip()
+
+    def choice(name: str, default: str, allowed: tuple[str, ...]) -> str:
+        value = get(name, default).lower()
+        if value not in allowed:
+            errors.append(f"{name} must be one of {', '.join(allowed)}, not {value!r}")
+        return value
+
+    def at_least_one(name: str, default: str) -> int:
+        value = get(name, default)
+        try:
+            number = int(value)
+        except ValueError:
+            number = 0
+        if number < 1:
+            errors.append(f"{name} must be a whole number of at least 1, not {value!r}")
+        return number
+
+    env = choice("QTWIN_ENV", "development", ENVIRONMENTS)
+    production = env == "production"
+    data = get("QTWIN_DATA") if production else get("QTWIN_DATA", "data")
+    s = Settings(
+        env=env,
+        database_url=get("QTWIN_ENGINE_DATABASE_URL"),
+        token=get("QTWIN_ENGINE_TOKEN"),
+        token_next=get("QTWIN_ENGINE_TOKEN_NEXT") or None,
+        data=Path(data),
+        sources_file=Path(get("QTWIN_SOURCES_FILE")) if get("QTWIN_SOURCES_FILE") else None,
+        host_mode=choice("QTWIN_HOST_MODE", "public", HOST_MODES),
+        worker_slots=at_least_one("QTWIN_WORKER_SLOTS", "1"),
+        worker_cores=at_least_one("QTWIN_WORKER_CORES", "1"),
+        worker_heartbeat_s=at_least_one("QTWIN_WORKER_HEARTBEAT_S", "10"),
+        sentry_dsn=get("SENTRY_DSN"),
+        sentry_environment=get("SENTRY_ENVIRONMENT") or env,
+    )
+
+    if not s.database_url:
+        errors.append("QTWIN_ENGINE_DATABASE_URL must be set: the engine has no default database")
+    if not s.token:
+        errors.append("QTWIN_ENGINE_TOKEN must be set: the service token web sends with every request")
+
+    if production:
+        if s.token and len(s.token) < TOKEN_MIN:
+            errors.append(f"QTWIN_ENGINE_TOKEN must be a random value of at least {TOKEN_MIN} characters in production")
+        if s.token_next and len(s.token_next) < TOKEN_MIN:
+            errors.append(f"QTWIN_ENGINE_TOKEN_NEXT must be at least {TOKEN_MIN} characters in production")
+        if not data:
+            errors.append("QTWIN_DATA must be set in production: the folder that holds the results")
+        elif not s.data.is_dir():
+            errors.append(f"QTWIN_DATA names a folder that does not exist: {s.data}")
+
+    if errors:
+        raise ConfigError("configuration problems:\n- " + "\n- ".join(errors))
+    return s

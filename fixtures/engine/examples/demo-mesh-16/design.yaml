@@ -1,0 +1,18 @@
+# Made-up example: 16-mode Clements mesh
+modes: 16
+mesh:
+  family: clements
+cell:
+  splitter: mmi2x2
+  theta: {kind: thermal, variant: standard}
+  phi:   {kind: thermal, variant: standard}
+differential_theta: false
+io:
+  type: edge
+  ports_in:  [{role: photon, n: 16, mesh_ports: [0, 15]}, {role: loopback, n: 2}]
+  ports_out: [{role: photon, n: 16}, {role: loopback, n: 2}]
+taps: []
+reference_mzi: false
+path_rule_um: 50
+encoder: null
+calibration: {method: miller}

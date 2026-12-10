@@ -1,0 +1,580 @@
+# Engine internal API v1, as web uses it. DRAFT, written by web from md/BACKEND.md 2.3 §3 (FRONTEND.md §2.1).
+# 1.1 (E-09): every answer web reads has a real schema; the field-by-field map of screens to calls is md/API_MAP.md.
+# Until the backend publishes its own contract file, this draft is the contract: FakeEngineClient's
+# fixtures are checked against it (E-05). It is replaced by the backend's file in H-02 (pins.toml).
+openapi: 3.1.0
+info:
+  title: q-twin engine API
+  version: 1.1.0-draft
+  description: >
+    Internal only: not routed by Caddy. Every request carries the service token. Every call that touches
+    workflow data takes a tenant (the web workspace id); an id that exists under another tenant answers 404.
+servers:
+  - url: http://engine-api:8000
+security:
+  - serviceToken: []
+
+paths:
+  /v1/health:
+    get:
+      summary: Engine health
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Health" } } } }
+  /v1/workers:
+    get:
+      summary: Workers, for the operator's status
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Worker" } } } }
+  /v1/registry:
+    get:
+      summary: Studies, adapters, keys and calibration methods (builder autocomplete, study list)
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Registry" } } } }
+
+  /v1/projects:
+    get:
+      summary: The tenant's projects
+      parameters: [{ $ref: "#/components/parameters/tenant" }]
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/ProjectSummary" } } } }
+    post:
+      summary: Create a project; from an example or an import, version 1 is saved when it validates
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/ProjectCreate" } } }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Project" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+  /v1/projects/{project}:
+    parameters: [{ $ref: "#/components/parameters/project" }]
+    get:
+      summary: A project with its version list
+      parameters: [{ $ref: "#/components/parameters/tenant" }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Project" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+    patch:
+      summary: Rename a project
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tenant, name]
+              properties: { tenant: { type: string }, name: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Project" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/projects/{project}/versions/{n}:
+    parameters: [{ $ref: "#/components/parameters/project" }, { name: n, in: path, required: true, schema: { type: integer, minimum: 1 } }]
+    get:
+      summary: One saved pack version (immutable)
+      parameters: [{ $ref: "#/components/parameters/tenant" }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Version" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/projects/{project}/versions:
+    parameters: [{ $ref: "#/components/parameters/project" }]
+    post:
+      summary: Validate and, when ok, save version n+1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tenant, idempotency_key, files]
+              properties:
+                tenant: { type: string }
+                idempotency_key: { type: string }
+                files: { $ref: "#/components/schemas/Files" }
+                form_state: { type: object, description: "the builder's own JSON, at most 256 kB; never read by the engine" }
+      responses:
+        "201":
+          description: Saved
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [n, validate]
+                properties: { n: { type: integer }, validate: { $ref: "#/components/schemas/Validate" } }
+        "200":
+          description: Not saved, the pack is not valid
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [saved, validate]
+                properties: { saved: { const: false }, validate: { $ref: "#/components/schemas/Validate" } }
+  /v1/packs/validate:
+    post:
+      summary: Check six files; saves nothing (the builder's live checks)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [files], properties: { files: { $ref: "#/components/schemas/Files" } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Validate" } } } }
+
+  /v1/jobs:
+    get:
+      summary: The tenant's jobs
+      parameters:
+        - { $ref: "#/components/parameters/tenant" }
+        - { name: project, in: query, schema: { type: string } }
+        - { name: state, in: query, schema: { $ref: "#/components/schemas/JobState" } }
+        - { name: changed_since, in: query, schema: { type: string, format: date-time } }
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Job" } } } }
+    post:
+      summary: Queue a run; a repeated idempotency_key returns the first job
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/JobCreate" } } }
+      responses:
+        "201":
+          description: Queued
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [job_id, state, position]
+                properties: { job_id: { type: string }, state: { const: queued }, position: { type: integer } }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/jobs/{job_id}:
+    parameters: [{ name: job_id, in: path, required: true, schema: { type: string } }]
+    get:
+      summary: One job
+      parameters: [{ $ref: "#/components/parameters/tenant" }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Job" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/jobs/{job_id}/cancel:
+    parameters: [{ name: job_id, in: path, required: true, schema: { type: string } }]
+    post:
+      summary: Cancel a job; 409 when it has already finished
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [tenant], properties: { tenant: { type: string } } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Job" } } } }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /v1/runs:
+    get:
+      summary: Run headers (the results.h5 root attributes), newest first
+      parameters:
+        - { $ref: "#/components/parameters/tenant" }
+        - { name: project, in: query, schema: { type: string } }
+        - { name: study, in: query, schema: { type: string } }
+        - { name: corner, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/RunHeader" } } } }
+  /v1/runs/{run_id}:
+    parameters: [{ name: run_id, in: path, required: true, schema: { type: string } }]
+    get:
+      summary: One run as the study wrote it; the engine computes no verdict when reading
+      parameters: [{ $ref: "#/components/parameters/tenant" }, { name: project, in: query, required: true, schema: { type: string } }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Run" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/runs/{run_id}/files/{name}:
+    parameters:
+      - { name: run_id, in: path, required: true, schema: { type: string } }
+      - { name: name, in: path, required: true, schema: { type: string, pattern: "^(fig_[A-Za-z0-9_-]+\\.svg|results\\.csv|results\\.h5|run\\.log)$" } }
+    get:
+      summary: A run file's bytes
+      parameters: [{ $ref: "#/components/parameters/tenant" }, { name: project, in: query, required: true, schema: { type: string } }]
+      responses:
+        "200": { description: The file, content: { application/octet-stream: { schema: { type: string, format: binary } } } }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/examples:
+    get:
+      summary: >
+        The made-up example projects. They are projects of the reserved tenant _examples: GET /v1/projects/{name},
+        /v1/projects/{name}/versions/{n}, /v1/jobs, /v1/runs and /v1/runs/{run_id} (and its files) answer for
+        tenant=_examples like for any tenant; nothing can be written there
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/ExampleSummary" } } } }
+  /v1/examples/{name}:
+    parameters: [{ name: name, in: path, required: true, schema: { type: string } }]
+    get:
+      summary: An example's six files and its runs
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [name, files, runs]
+                properties:
+                  name: { type: string }
+                  files: { $ref: "#/components/schemas/Files" }
+                  runs: { type: array, items: { $ref: "#/components/schemas/RunHeader" } }
+
+  /v1/sources:
+    get:
+      summary: Data sources (after launch, P8); there is no write call
+      responses:
+        "200":
+          description: OK
+          content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Source" } } } }
+  /v1/sources/{id}/versions/{version}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: version, in: path, required: true, schema: { type: string } }
+    get:
+      summary: A source version's manifest, elements and heaters, for the picker
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, additionalProperties: true } } } }
+
+  /v1/tenants/{tenant}/usage:
+    parameters: [{ $ref: "#/components/parameters/tenantPath" }]
+    get:
+      summary: Runs, run time and storage, for Account, the storage check and the launch readings
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Usage" } } } }
+  /v1/tenants/{tenant}/projects/{project}/archive:
+    parameters: [{ $ref: "#/components/parameters/tenantPath" }, { $ref: "#/components/parameters/project" }]
+    get:
+      summary: A .zip of the project's pack versions and results (account export)
+      responses:
+        "200": { description: The archive, content: { application/zip: { schema: { type: string, format: binary } } } }
+  /v1/tenants/{tenant}/projects/{project}:
+    parameters: [{ $ref: "#/components/parameters/tenantPath" }, { $ref: "#/components/parameters/project" }]
+    delete:
+      summary: Delete a project with its versions, jobs, runs and files; cancels running jobs first
+      responses:
+        "204": { description: Deleted }
+  /v1/tenants/{tenant}:
+    parameters: [{ $ref: "#/components/parameters/tenantPath" }]
+    delete:
+      summary: Delete everything of a workspace (account deletion); safe to repeat
+      responses:
+        "204": { description: Deleted }
+
+components:
+  securitySchemes:
+    serviceToken: { type: http, scheme: bearer }
+  parameters:
+    tenant: { name: tenant, in: query, required: true, schema: { type: string } }
+    tenantPath: { name: tenant, in: path, required: true, schema: { type: string } }
+    project: { name: project, in: path, required: true, schema: { type: string } }
+  responses:
+    Error:
+      description: Error (400, 401, 404 not found or wrong tenant, 409 state conflict, 422 not ready for this study, 503)
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            details: { type: array, items: { $ref: "#/components/schemas/Problem" } }
+    Problem:
+      type: object
+      required: [file, path, message]
+      properties: { file: { type: string }, path: { type: string }, message: { type: string } }
+    Health:
+      type: object
+      required: [api_version, engine_version, git_commit, db, workers_alive, queue_length, calibration_methods]
+      properties:
+        api_version: { type: string }
+        engine_version: { type: string }
+        git_commit: { type: string }
+        db: { type: string }
+        workers_alive: { type: integer }
+        queue_length: { type: integer }
+        calibration_methods: { type: array, items: { type: string } }
+    Worker:
+      type: object
+      required: [id, state]
+      properties:
+        id: { type: string }
+        state: { enum: [idle, busy] }
+        job_id: { type: [string, "null"] }
+        since: { type: string, format: date-time }
+    Registry:
+      type: object
+      required: [schema_version, studies, adapters, keys, calibration_methods]
+      properties:
+        schema_version: { type: string }
+        studies:
+          type: array
+          items:
+            type: object
+            required: [id, name, corners, needs]
+            properties:
+              id: { type: string }
+              name: { type: string }
+              corners: { type: array, items: { type: string } }
+              needs: { type: array, items: { type: string } }
+        adapters:
+          type: array
+          items:
+            type: object
+            required: [name, kind, available]
+            properties: { name: { type: string }, kind: { enum: [builtin, plugin, source] }, available: { type: boolean } }
+        keys:
+          type: array
+          items:
+            type: object
+            required: [file, path]
+            properties:
+              file: { type: string }
+              path: { type: string }
+              unit: { type: [string, "null"] }
+              read_by: { type: array, items: { type: string } }
+        calibration_methods:
+          type: array
+          items: { type: object, required: [name, available], properties: { name: { type: string }, available: { type: boolean } } }
+    Files:
+      type: object
+      description: the six pack texts, each at most 256 kB
+      required: [readme, design, pdk, profile, bench, gates]
+      properties:
+        readme: { type: string, maxLength: 262144 }
+        design: { type: string, maxLength: 262144 }
+        pdk: { type: string, maxLength: 262144 }
+        profile: { type: string, maxLength: 262144 }
+        bench: { type: string, maxLength: 262144 }
+        gates: { type: string, maxLength: 262144 }
+    Validate:
+      type: object
+      required: [ok, errors, warnings, evidence, worst_label, studies]
+      properties:
+        ok: { type: boolean }
+        errors: { type: array, items: { $ref: "#/components/schemas/Problem" } }
+        warnings: { type: array, items: { $ref: "#/components/schemas/Problem" } }
+        evidence:
+          type: object
+          properties:
+            measured: { type: integer }
+            target: { type: integer }
+            calculated: { type: integer }
+            literature: { type: integer }
+            inference: { type: integer }
+        worst_label: { type: string }
+        studies:
+          type: object
+          additionalProperties:
+            type: object
+            required: [ready, missing]
+            properties: { ready: { type: boolean }, missing: { type: array, items: { type: string } } }
+    ProjectCreate:
+      type: object
+      required: [tenant, idempotency_key, name, from]
+      properties:
+        tenant: { type: string }
+        idempotency_key: { type: string }
+        name: { type: string }
+        from: { type: string, pattern: "^(blank|import|example:[a-z0-9-]+)$" }
+        files: { $ref: "#/components/schemas/Files" }
+    ProjectSummary:
+      type: object
+      required: [project_id, name, created_from, current_version, updated]
+      properties:
+        project_id: { type: string }
+        name: { type: string }
+        created_from: { type: string }
+        current_version: { type: [integer, "null"] }
+        updated: { type: string, format: date-time }
+        worst_label: { type: [string, "null"] }
+        last_run: { type: [string, "null"] }
+    Project:
+      allOf:
+        - $ref: "#/components/schemas/ProjectSummary"
+        - type: object
+          properties:
+            versions:
+              type: array
+              description: oldest first
+              items:
+                type: object
+                required: [n, created]
+                properties: { n: { type: integer }, created: { type: string, format: date-time } }
+    Version:
+      type: object
+      required: [n, files, validate, created]
+      properties:
+        n: { type: integer }
+        files: { $ref: "#/components/schemas/Files" }
+        form_state: { type: [object, "null"] }
+        validate: { $ref: "#/components/schemas/Validate" }
+        created: { type: string, format: date-time }
+    JobState: { enum: [queued, running, done, failed, cancelled] }
+    JobCreate:
+      type: object
+      required: [tenant, project, pack_version, idempotency_key, study, corner, seeds, limits]
+      properties:
+        tenant: { type: string }
+        project: { type: string }
+        pack_version: { type: integer }
+        idempotency_key: { type: string }
+        study: { type: string }
+        corner: { type: string }
+        seeds: { type: integer, minimum: 1 }
+        options: { type: object }
+        limits:
+          type: object
+          required: [run_max_s]
+          properties: { run_max_s: { type: integer, minimum: 1 } }
+    Job:
+      type: object
+      required: [job_id, tenant, project, study, corner, seeds, pack_version, state, created]
+      properties:
+        job_id: { type: string }
+        tenant: { type: string }
+        project: { type: string }
+        study: { type: string }
+        corner: { type: string }
+        seeds: { type: integer }
+        pack_version: { type: integer }
+        state: { $ref: "#/components/schemas/JobState" }
+        position: { type: [integer, "null"] }
+        progress: { type: [number, "null"] }
+        eta_s: { type: [integer, "null"] }
+        run_s: { type: [integer, "null"] }
+        run_id: { type: [string, "null"] }
+        reason: { enum: [pack_invalid, time_limit, memory, study_error, worker_lost, null] }
+        log_tail: { type: [string, "null"] }
+        created: { type: string, format: date-time }
+        started: { type: [string, "null"], format: date-time }
+        finished: { type: [string, "null"], format: date-time }
+    RunHeader:
+      type: object
+      description: >
+        A run's root attributes as the study wrote them (spec §10.3). The engine may send more; web reads only
+        these. evidence_label, pack_version, adapter, run_id and created are needed for the honesty line: a run
+        without them gets no report.
+      required: [run_id, project, study, corner, pack_version, seeds, created, verdict, evidence_label, adapter]
+      additionalProperties: true
+      properties:
+        run_id: { type: string, description: "e.g. 2026-11-24T10-12_s2_<project>_nominal" }
+        project: { type: string }
+        study: { type: string, pattern: "^S-[0-9]+$" }
+        corner: { enum: [nominal, weak, best, all] }
+        pack_version: { type: integer, minimum: 1 }
+        pack_date: { type: [string, "null"], description: "the pack's date (README front matter), YYYY-MM-DD" }
+        adapter: { type: string, description: the PDK adapter }
+        pdk_version: { type: [string, "null"] }
+        seeds: { type: integer, minimum: 1 }
+        git_commit: { type: [string, "null"], description: the engine's commit that ran the study }
+        evidence_label: { type: string, description: "the worst label of the inputs, e.g. target + inference" }
+        rung: { type: [string, "null"], description: the calibration rung }
+        created: { type: string, format: date-time, description: when the run finished }
+        wall_time: { type: [number, "null"], description: run time in seconds }
+        state: { type: string }
+        verdict: { type: string, description: "the study's own verdict: PASS, AT RISK, FAIL or N/A; web never computes one" }
+        summary: { type: [string, "null"], description: the one-line result }
+    GateRow:
+      type: object
+      description: one row of the study's gate table, as written
+      required: [gate, corner, predicted, threshold, verdict, status]
+      additionalProperties: true
+      properties:
+        gate: { type: string, description: the gate id of gates.yaml }
+        pack: { type: string }
+        corner: { enum: [nominal, weak, best, all] }
+        predicted: { type: string, description: "the predicted value as text, with its unit" }
+        threshold: { type: string }
+        verdict: { type: string, description: "PASS, AT RISK, FAIL or N/A" }
+        status: { type: string, description: "the evidence label of this row, e.g. calculated + inference; a row without one refuses the report" }
+    Chart:
+      type: object
+      description: how to draw the run's figure from summary.spark (web draws it; layout only, no physics)
+      required: [kind, x]
+      additionalProperties: false
+      properties:
+        kind: { enum: [line, bars] }
+        title: { type: string }
+        x: { type: array, items: { type: [number, string] }, description: one x per spark value }
+        x_label: { type: string }
+        y_label: { type: string }
+        unit: { type: string }
+        threshold: { type: [number, "null"], description: the gate or limit, drawn as a dashed line }
+        threshold_label: { type: string }
+        better: { enum: [higher, lower], description: which side of the threshold passes }
+        y_max: { type: [number, "null"] }
+    RunSummary:
+      type: object
+      additionalProperties: true
+      properties:
+        line: { type: string, description: the one-line result shown on the dashboard's study card }
+        status: { type: string, description: the evidence label of the summary }
+        spark: { type: array, items: { type: number }, description: "the figure's values; at most a few dozen" }
+        chart: { $ref: "#/components/schemas/Chart" }
+    Run:
+      type: object
+      required: [attributes, gates, files, report_md]
+      properties:
+        attributes: { $ref: "#/components/schemas/RunHeader" }
+        gates: { type: array, items: { $ref: "#/components/schemas/GateRow" } }
+        summary: { $ref: "#/components/schemas/RunSummary" }
+        compare: { type: [object, "null"], additionalProperties: true, description: "S-8 only; not read by web yet" }
+        files:
+          type: array
+          items:
+            type: object
+            required: [name, bytes, type]
+            properties: { name: { type: string }, bytes: { type: integer }, type: { type: string } }
+        report_md: { type: string }
+    ExampleSummary:
+      type: object
+      required: [name, version, modes, adapter, worst_label]
+      properties:
+        name: { type: string }
+        version: { type: string }
+        modes: { type: integer }
+        adapter: { type: string }
+        worst_label: { type: string }
+    Source:
+      type: object
+      required: [id, foundry, platform, licence, redistribution, versions, current]
+      properties:
+        id: { type: string }
+        foundry: { type: string }
+        platform: { type: string }
+        licence: { type: string }
+        redistribution: { type: string }
+        versions:
+          type: array
+          items:
+            type: object
+            properties: { version: { type: string }, commit: { type: string }, synced: { type: string }, state: { type: string } }
+        current: { type: [string, "null"] }
+    Usage:
+      type: object
+      required: [runs, run_s, storage_bytes, by_project]
+      properties:
+        runs: { type: integer }
+        run_s: { type: integer }
+        storage_bytes: { type: integer }
+        by_project:
+          type: array
+          items:
+            type: object
+            required: [project, runs, run_s, storage_bytes]
+            properties: { project: { type: string }, runs: { type: integer }, run_s: { type: integer }, storage_bytes: { type: integer } }

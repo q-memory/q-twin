@@ -1,0 +1,60 @@
+# Lint, the import rules, the no-data check and the tests, on every push and pull request.
+name: ci
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.12", "3.13"]
+    services:
+      # For the database and queue tests. The values are throwaway and exist only inside the CI run.
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: qtwin
+          POSTGRES_PASSWORD: qtwin
+          POSTGRES_DB: qtwin
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U qtwin" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      QTWIN_TEST_DATABASE_URL: postgresql+psycopg://qtwin:qtwin@localhost:5432/qtwin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install
+        run: pip install -e ".[engine,dev]"
+      - name: Lint
+        run: ruff check engine qmemory_sim studies tests scripts
+      - name: Import rules
+        run: lint-imports
+      - name: No-data check
+        # The list of internal names is a repository secret, so that it is not written in this repository.
+        # Without it (a fork, for example) the other searches still run.
+        env:
+          NODATA_TERMS: ${{ secrets.NODATA_TERMS }}
+        run: |
+          if [ -n "$NODATA_TERMS" ]; then
+            printf '%s\n' "$NODATA_TERMS" > "$RUNNER_TEMP/nodata_terms.txt"
+            echo "QTWIN_NODATA_TERMS=$RUNNER_TEMP/nodata_terms.txt" >> "$GITHUB_ENV"
+            export QTWIN_NODATA_TERMS="$RUNNER_TEMP/nodata_terms.txt"
+          fi
+          python scripts/check_no_data.py
+      - name: Tests
+        run: pytest -q
+      - name: Dependency licence report
+        if: matrix.python-version == '3.12'
+        run: pip install pip-licenses && pip-licenses --format=markdown --with-urls > dependency-licences.md
+      - name: Keep the licence report
+        if: matrix.python-version == '3.12'
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-licences
+          path: dependency-licences.md

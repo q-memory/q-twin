@@ -1,0 +1,18 @@
+# Made-up example: 6-mode Clements mesh
+modes: 6
+mesh:
+  family: clements
+cell:
+  splitter: mmi2x2
+  theta: {kind: thermal, variant: undercut}
+  phi:   {kind: thermal, variant: undercut}
+differential_theta: false
+io:
+  type: edge
+  ports_in:  [{role: photon, n: 6, mesh_ports: [0, 5]}, {role: reference, n: 1}, {role: loopback, n: 2}]
+  ports_out: [{role: photon, n: 6}, {role: reference, n: 1}, {role: loopback, n: 2}]
+taps: []
+reference_mzi: true
+path_rule_um: 20
+encoder: null
+calibration: {method: miller}

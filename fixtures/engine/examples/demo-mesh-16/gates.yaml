@@ -1,0 +1,8 @@
+# Made-up example gates.
+gates:
+  - {id: G1, name: calibration error, threshold: "< 1 %", metric: "amplitude error, mean", study: S-2, status: target, source: "made-up example"}
+  - {id: G2, name: coupler spread, threshold: "±1–3 %", metric: S-2 yield, study: S-2, status: target, source: "made-up example"}
+  - {id: G3, name: loss per MZI, threshold: "0.15 dB; yield ≥ 50 %", metric: S-2 yield, study: "S-1, S-2", status: target, source: "made-up example"}
+  - {id: G4, name: drift, threshold: "< 5 mrad/min", metric: phase drift, study: S-5, status: target, source: "made-up example"}
+  - {id: G5, name: path tolerance, threshold: "≤ 50 µm", metric: visibility loss 1 %, study: S-3, status: target, source: "made-up example"}
+  - {id: G6, name: effective bits, threshold: "≥ 4 bits", metric: bits, study: S-6, status: target, source: "made-up example"}

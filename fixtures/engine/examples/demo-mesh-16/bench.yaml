@@ -1,0 +1,9 @@
+# Made-up example bench.
+source:
+  pair_sources: {label: "Photon-pair source", value: "one SPDC source, 80 MHz", status: target, source: "made-up example"}
+  into_fibre_pct: {label: "Source into fibre", value: 55, unit: "%", status: target + inference, source: "made-up example"}
+detectors:
+  snspd: {label: "Detectors", value: "16 SNSPD ≥ 85 %", status: literature, source: "made-up example"}
+photon_budget:
+  signal_source_to_click_pct: {label: "Signal photon, source to click", value: 12.0, unit: "%", status: calculated, source: "made-up example"}
+  herald_source_to_click_pct: {label: "Herald photon, source to click", value: 48, unit: "%", status: calculated, source: "made-up example"}

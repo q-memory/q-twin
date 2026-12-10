@@ -221,3 +221,25 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# q-twin
+# Design documents copied from the private website repository: local reference only, never committed.
+md/platform/
+# Private settings: only .env.example is kept in the repository.
+.env.*
+!.env.example
+sources.yaml
+# Workflow data: pack versions, job packs, results, synced sources.
+data/
+*.db
+# A study run from the command line writes here by default; a user's own packs may sit here.
+results/
+designs/
+# One developer's editor and assistant settings.
+.vscode/
+.idea/
+.claude/
+# Local tool caches and CI artefacts.
+.impeccable/
+.import_linter_cache/
+dependency-licences.md

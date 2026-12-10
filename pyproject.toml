@@ -1,0 +1,69 @@
+[project]
+name = "q-twin"
+dynamic = ["version"]
+description = "q-twin engine: pack validation, studies and the internal API v1 for programmable photonic meshes"
+requires-python = ">=3.12"
+dependencies = [
+    "numpy>=1.26",
+    "scipy>=1.11",
+    "h5py>=3.10",
+    "pandas>=2.1",
+    "matplotlib>=3.8",
+    "pydantic>=2.6",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+# The service: API v1, the database and the worker. The studies run from the command line without it.
+engine = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "sqlalchemy>=2.0",
+    "alembic>=1.13",
+    "psycopg[binary]>=3.2",
+    "structlog>=24.1",
+]
+# Error reports are a switch: install with .[sentry] only where SENTRY_DSN is set.
+sentry = ["sentry-sdk>=2.0"]
+dev = [
+    "pytest>=8.0",
+    "hypothesis>=6.100",
+    "httpx>=0.27",
+    "jsonschema>=4.23",
+    "ruff>=0.6",
+    "import-linter>=2.0",
+]
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.dynamic]
+version = { attr = "engine.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["engine*", "qmemory_sim*", "studies*", "theme*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+# The import rules. `make imports` checks them; so does CI.
+[tool.importlinter]
+root_packages = ["engine", "qmemory_sim", "studies"]
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "The physics and the studies do not import the service"
+type = "forbidden"
+source_modules = ["qmemory_sim", "studies"]
+forbidden_modules = ["engine"]
+
+[[tool.importlinter.contracts]]
+name = "A calibration plug-in is found through the entry point qtwin.calibration, never imported"
+type = "forbidden"
+source_modules = ["engine", "qmemory_sim", "studies"]
+forbidden_modules = ["qtwin_calibration"]
