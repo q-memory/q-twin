@@ -223,8 +223,8 @@ __marimo__/
 .streamlit/secrets.toml
 
 # q-twin
-# Design documents copied from the private website repository: local reference only, never committed.
-md/platform/
+# Every document under md/ (the board, the design documents, private notes): local only, never committed.
+md/
 # Private settings: only .env.example is kept in the repository.
 .env.*
 !.env.example
