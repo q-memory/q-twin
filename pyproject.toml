@@ -3,6 +3,8 @@ name = "q-twin"
 dynamic = ["version"]
 description = "q-twin engine: pack validation, studies and the internal API v1 for programmable photonic meshes"
 requires-python = ">=3.12"
+license = "FSL-1.1-ALv2"
+license-files = ["LICENSE"]
 dependencies = [
     "numpy>=1.26",
     "scipy>=1.11",

@@ -26,7 +26,7 @@
 | `ideal` calibration | Programming a target on a fitted chip |
 | The published local-variance method | Refitting after drift |
 | The chip model data classes | Finding the phases that match a target |
-| ⏳ The forward model (O-1) | |
+| The forward model: the chip model data class and the power computation (O-1) | |
 
 ---
 
@@ -68,7 +68,7 @@ Not a need of the plug-in, but tied to it: packs in the internal archive that na
 
 | # | Open point | Decides | Status |
 |---|---|---|---|
-| O-1 | The forward model sits in the company's module today, and the public studies need it to simulate a chip even with ideal calibration. Is it plain physics that can be public, or part of the closed method? | D-B-7 on the board; blocks C-04 and C-10 | ⬜ |
+| O-1 | Where the forward model lives | D-B-7 | ✅ closed 2026-12-10: public, in `qmemory_sim/calibration/model.py` (the chip model data class and the power computation). The plug-in imports them from there |
 | O-2 | Does the hosted engine install the plug-in at launch? | D-V2-2, N-5 | ⬜ |
 | O-3 | The public name `company` | D-B-3 | ⬜ |
 
