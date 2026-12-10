@@ -47,7 +47,7 @@ For whoever implements next. Read §0 first, then this.
 **Every day.**
 - `make install` once, `make db` to start the test database, then `make check`. Parallel agents each need their own database in that container (`CREATE DATABASE qtwin_<x>`, then point `QTWIN_TEST_DATABASE_URL` at it), because the migration tests drop schema `engine`. A git worktree does not hold `md/platform/`: read it from the main checkout and set `QTWIN_NODATA_TERMS` to its absolute path. A row is Done only when `make check` passes.
 - Write the test first and see it fail. Each task's exit test is in its Notes.
-- Commit on `main`, locally. **Do not push**: the first push waits for the licence (R-08), the audit (R-10) and the founder.
+- Work on the branch `dev`; parallel agents branch from `dev` and are merged back into it. `main` moves only when the founder says so (founder, 2026-12-10). **Do not push**: the first push waits for the audit (R-10) and the founder.
 - When a row is done: set its Status, write "Done <date>" and what was built in its Notes, update the phase's line in §1, and add a line to the change log. The version stays 0.0.1 until the founder says otherwise.
 
 **The public repository.**
