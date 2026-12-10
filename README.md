@@ -144,3 +144,6 @@ This repository holds code only: no real pack, no result and no secret.
 
 The Functional Source License, version 1.1, with Apache 2.0 as the future licence (FSL-1.1-ALv2).
 Each release becomes available under the Apache License 2.0 two years after it is published.
+The full text is in [LICENSE](LICENSE). Copyright 2026 Q-Memory Ltd.
+
+Contributions: see [CONTRIBUTING.md](CONTRIBUTING.md). Security problems: see [SECURITY.md](SECURITY.md).

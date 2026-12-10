@@ -25,7 +25,7 @@ test:         ## needs the test database: make db
 	.venv/bin/pytest -q
 
 lint:
-	.venv/bin/ruff check engine qmemory_sim studies tests scripts migrations
+	.venv/bin/ruff check engine qmemory_sim studies theme tests scripts migrations
 
 imports:      ## the import rules of pyproject.toml
 	.venv/bin/lint-imports

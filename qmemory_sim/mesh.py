@@ -54,7 +54,7 @@ def columns_for(design: dict[str, Any]) -> list[Column]:
     family = mesh.get("family")
     if family == "clements":
         return clements_columns(int(design["modes"]))
-    raise NotImplementedError(f"mesh family `{family}` without explicit columns needs DT-2")
+    raise NotImplementedError(f"mesh family `{family}` without explicit columns is not built yet")
 
 
 def mzi_count(columns: list[Column]) -> int:
