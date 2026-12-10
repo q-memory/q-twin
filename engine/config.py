@@ -34,6 +34,7 @@ class Settings:
     worker_heartbeat_s: int
     sentry_dsn: str = field(repr=False)
     sentry_environment: str
+    git_commit: str
 
     @property
     def production(self) -> bool:
@@ -79,10 +80,13 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         worker_heartbeat_s=at_least_one("QTWIN_WORKER_HEARTBEAT_S", "10"),
         sentry_dsn=get("SENTRY_DSN"),
         sentry_environment=get("SENTRY_ENVIRONMENT") or env,
+        git_commit=get("QTWIN_GIT_COMMIT") or "unknown",  # written into the image when it is built
     )
 
     if not s.database_url:
         errors.append("QTWIN_ENGINE_DATABASE_URL must be set: the engine has no default database")
+    elif not s.database_url.startswith("postgresql"):
+        errors.append("QTWIN_ENGINE_DATABASE_URL must be a PostgreSQL URL (postgresql+psycopg://...)")
     if not s.token:
         errors.append("QTWIN_ENGINE_TOKEN must be set: the service token web sends with every request")
 

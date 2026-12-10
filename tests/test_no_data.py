@@ -55,6 +55,7 @@ def test_an_internal_name_is_found_and_not_printed(tmp_path):
     "ask someone@example.com or team@mail.example.org",
     "postgresql+psycopg://qtwin:qtwin@localhost:5432/qtwin",
     "postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}",
+    "a PostgreSQL URL (postgresql+psycopg://...)",
     "matrix = u @ v.conj().T",
 ])
 def test_safe_values_are_not_hits(tmp_path, text):

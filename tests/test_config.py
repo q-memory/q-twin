@@ -130,3 +130,12 @@ def test_the_example_file_loads_in_development():
 def test_the_example_file_is_refused_in_production():
     text = problems({**read_env_file(REPO / ".env.example"), "QTWIN_ENV": "production"})
     assert "QTWIN_ENGINE_TOKEN" in text and "QTWIN_DATA" in text
+
+
+def test_the_database_must_be_postgresql():
+    assert "QTWIN_ENGINE_DATABASE_URL" in problems({**DEV, "QTWIN_ENGINE_DATABASE_URL": "sqlite:///engine.db"})
+
+
+def test_the_commit_comes_from_the_build():
+    assert load_settings({**DEV, "QTWIN_GIT_COMMIT": "abc1234"}).git_commit == "abc1234"
+    assert load_settings(DEV).git_commit == "unknown"

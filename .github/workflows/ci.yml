@@ -32,7 +32,7 @@ jobs:
       - name: Install
         run: pip install -e ".[engine,dev]"
       - name: Lint
-        run: ruff check engine qmemory_sim studies tests scripts
+        run: ruff check engine qmemory_sim studies tests scripts migrations
       - name: Import rules
         run: lint-imports
       - name: No-data check

@@ -51,7 +51,7 @@ def database_host(rest: str) -> str:
     """The host of a database URL, given the text after `://`. Empty for a placeholder such as ${HOST}."""
     host = rest.rsplit("@", 1)[-1]
     host = re.split(r"[/:?]", host, maxsplit=1)[0]
-    return host if re.fullmatch(r"[A-Za-z0-9.-]+", host) else ""
+    return host if re.fullmatch(r"[A-Za-z0-9.-]*[A-Za-z0-9][A-Za-z0-9.-]*", host) else ""
 
 
 def load_terms(path: str | Path | None) -> re.Pattern[str] | None:
