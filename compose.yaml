@@ -1,0 +1,69 @@
+# Reference compose file: the engine alone, with its own PostgreSQL.
+#
+#   docker compose --env-file .env.example up -d --build      (development values; see README.md)
+#
+# Every value comes from a variable: from the --env-file, or from the shell, which wins over the file.
+# No service publishes a port to the host. engine-api listens on port 8000 of the compose network only;
+# a client (web, in production) joins that network to reach it as http://engine-api:8000.
+
+services:
+  engine-api:
+    build:
+      context: .
+      args:
+        QTWIN_GIT_COMMIT: ${QTWIN_GIT_COMMIT:-unknown}
+        QTWIN_VERSION: ${QTWIN_VERSION:-}
+    image: q-twin-engine:${QTWIN_VERSION:-local}
+    # The Dockerfile's command runs `alembic upgrade head`, then serves on port 8000.
+    expose: ["8000"]
+    environment:
+      QTWIN_ENV: ${QTWIN_ENV:-development}
+      # The database service below, by its service name.
+      QTWIN_ENGINE_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:?}:${POSTGRES_PASSWORD:?}@postgres:5432/${POSTGRES_DB:?}
+      QTWIN_ENGINE_TOKEN: ${QTWIN_ENGINE_TOKEN:?the service token must be set}
+      QTWIN_ENGINE_TOKEN_NEXT: ${QTWIN_ENGINE_TOKEN_NEXT:-}
+      QTWIN_HOST_MODE: ${QTWIN_HOST_MODE:-public}
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-}
+    volumes:
+      - engine-data:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      # GET /v1/health with the container's own token; the token is read inside the container, not written here.
+      test: ["CMD", "python", "-c", "import os, urllib.request as u; u.urlopen(u.Request('http://127.0.0.1:8000/v1/health', headers={'Authorization': 'Bearer ' + os.environ['QTWIN_ENGINE_TOKEN']}), timeout=5)"]
+      interval: 10s
+      timeout: 6s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+
+  # engine-worker: the same image with the worker's command. It arrives with the worker (task J-04):
+  #
+  # engine-worker:
+  #   image: q-twin-engine:${QTWIN_VERSION:-local}
+  #   command: ["python", "-m", "engine.worker"]
+  #   environment: as engine-api, plus QTWIN_WORKER_SLOTS, QTWIN_WORKER_CORES and QTWIN_WORKER_HEARTBEAT_S
+  #   volumes: [engine-data:/data]
+  #   depends_on: engine-api, healthy (it has migrated the database)
+  #   cpus and mem_limit: one cap on the whole container, from variables
+
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: ${POSTGRES_DB:?}
+    volumes:
+      - engine-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  engine-data:
+  engine-db:

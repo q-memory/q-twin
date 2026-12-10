@@ -1,0 +1,20 @@
+# The image is built from the code only. The Dockerfile copies named paths; this list keeps the rest of the
+# working copy out of the build context as well: settings, data, local documents and tool caches.
+.git
+.github
+.env
+.env.*
+.venv
+.claude
+md
+data
+results
+designs
+sources.yaml
+*.db
+**/__pycache__
+**/*.egg-info
+.pytest_cache
+.ruff_cache
+.import_linter_cache
+.impeccable
