@@ -9,7 +9,7 @@ install:      ## create .venv and install the engine with its development tools
 	uv venv -q --allow-existing --python 3.12 .venv && uv pip install -q --python .venv/bin/python -e ".[engine,dev]"
 
 dev:          ## run the engine on http://127.0.0.1:8001 with the settings of .env
-	.venv/bin/uvicorn engine.app:create_app --factory --reload --host 127.0.0.1 --port 8001 $(if $(wildcard .env),--env-file .env,)
+	$(if $(wildcard .env),set -a && . ./.env && set +a &&,) .venv/bin/uvicorn engine.app:create_app --factory --reload --host 127.0.0.1 --port 8001
 
 worker:       ## run the worker with the settings of .env: it runs the queued jobs until Ctrl-C
 	$(if $(wildcard .env),set -a && . ./.env && set +a &&,) .venv/bin/python -m engine.worker

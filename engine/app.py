@@ -4,7 +4,13 @@ Run: uvicorn engine.app:create_app --factory
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, FastAPI
+from pathlib import Path
+from typing import Any
+
+import yaml
+from fastapi import APIRouter, Depends, FastAPI, Request
+from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
+from fastapi.responses import HTMLResponse
 
 import engine
 from engine import errors
@@ -15,6 +21,10 @@ from engine.db import make_engine
 from engine.log import configure_logging, init_error_reports
 from engine.middleware import RequestId
 
+#: The published contract. The development docs pages show it; the image does not hold it, so there they would fall
+#: back to the schema FastAPI makes from the code (and production serves no docs at all).
+CONTRACT = Path(__file__).resolve().parent.parent / "contract" / "openapi.yaml"
+
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or load_settings()
@@ -24,9 +34,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(
         title="q-twin engine",
         version=engine.__version__,
-        openapi_url="/openapi.json" if development else None,
-        docs_url="/docs" if development else None,
-        redoc_url="/redoc" if development else None,
+        # The docs pages are added below, in development only, so that they show the published contract.
+        openapi_url=None,
+        docs_url=None,
+        redoc_url=None,
     )
     app.state.settings = settings
     app.state.db = make_engine(settings.database_url)
@@ -46,4 +57,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     v1.include_router(tenants.router)
     v1.include_router(archive.router)
     app.include_router(v1)
+    if development:
+        _docs_pages(app)
     return app
+
+
+def _docs_pages(app: FastAPI) -> None:
+    """``/openapi.json``, ``/docs`` (Swagger UI) and ``/redoc``: the published contract, ``contract/openapi.yaml``.
+
+    ``app.openapi()`` is left as FastAPI makes it from the code, because the tests walk the routes with it.
+    """
+
+    @app.get("/openapi.json", include_in_schema=False)
+    def contract(request: Request) -> dict[str, Any]:
+        schema = yaml.safe_load(CONTRACT.read_text(encoding="utf-8")) if CONTRACT.is_file() else app.openapi()
+        # "Try it out" calls the engine that serves the page, not the address the contract names for web.
+        return {**schema, "servers": [{"url": str(request.base_url).rstrip("/")}]}
+
+    @app.get("/docs", include_in_schema=False)
+    def swagger() -> HTMLResponse:
+        return get_swagger_ui_html(openapi_url="/openapi.json", title=f"{app.title} — API")
+
+    @app.get("/redoc", include_in_schema=False)
+    def redoc() -> HTMLResponse:
+        return get_redoc_html(openapi_url="/openapi.json", title=f"{app.title} — API")

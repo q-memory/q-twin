@@ -1,8 +1,10 @@
 """The app: one error shape, docs only in development, a request id on every answer."""
 import io
 import json
+from pathlib import Path
 
 import structlog
+import yaml
 from conftest import dev_settings
 from fastapi import Query
 from fastapi.testclient import TestClient
@@ -10,6 +12,8 @@ from fastapi.testclient import TestClient
 from engine.app import create_app
 from engine.errors import EngineError
 from engine.log import configure_logging
+
+CONTRACT = Path(__file__).resolve().parent.parent / "contract" / "openapi.yaml"
 
 
 def test_an_unknown_path_answers_404_in_the_error_shape(client):
@@ -21,6 +25,20 @@ def test_an_unknown_path_answers_404_in_the_error_shape(client):
 def test_the_docs_pages_are_served_in_development(client):
     assert client.get("/openapi.json").status_code == 200
     assert client.get("/docs").status_code == 200
+
+
+def test_the_docs_pages_show_the_published_contract(client):
+    contract = yaml.safe_load(CONTRACT.read_text())
+    served = client.get("/openapi.json").json()
+    assert served["info"] == contract["info"]
+    assert served["paths"] == contract["paths"]
+    assert served["components"] == contract["components"]
+    # "Try it out" calls the engine that serves the page, not the address the contract names for web
+    assert served["servers"] == [{"url": "http://testserver"}]
+    for page in ("/docs", "/redoc"):
+        answer = client.get(page)
+        assert answer.status_code == 200
+        assert "/openapi.json" in answer.text
 
 
 def test_the_docs_pages_are_off_in_production(tmp_path):
