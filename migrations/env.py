@@ -4,6 +4,7 @@ import os
 import sqlalchemy
 from alembic import context
 
+import engine.tables  # noqa: F401  (puts the tables on the metadata, for `alembic revision --autogenerate`)
 from engine.db import SCHEMA, metadata
 
 

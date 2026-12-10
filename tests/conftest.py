@@ -1,15 +1,19 @@
 """Shared fixtures. The database tests need PostgreSQL: they run when QTWIN_TEST_DATABASE_URL is set
 (`make db` starts one locally, and CI has one) and are skipped otherwise."""
 import os
+from pathlib import Path
 
 import pytest
 import sqlalchemy
+from alembic import command
+from alembic.config import Config
 from fastapi.testclient import TestClient
 
 from engine.app import create_app
 from engine.config import load_settings
-from engine.db import make_engine, ping
+from engine.db import SCHEMA, make_engine, ping
 
+REPO = Path(__file__).resolve().parent.parent
 TOKEN = "dev-only-token"
 # Nothing listens on port 1, so this database is never reachable.
 NO_DATABASE = "postgresql+psycopg://qtwin:qtwin@localhost:1/qtwin"
@@ -47,3 +51,20 @@ def database_url():
     if not ping(make_engine(url)):
         pytest.fail("PostgreSQL is not answering at QTWIN_TEST_DATABASE_URL: start it with `make db`")
     return url
+
+
+@pytest.fixture
+def empty_database(database_url, monkeypatch):
+    """The test database with no schema `engine`; the migrations read its URL from the environment."""
+    monkeypatch.setenv("QTWIN_ENGINE_DATABASE_URL", database_url)
+    db = make_engine(database_url)
+    with db.begin() as connection:
+        connection.execute(sqlalchemy.text(f"DROP SCHEMA IF EXISTS {SCHEMA} CASCADE"))
+    return db
+
+
+@pytest.fixture
+def database(empty_database):
+    """The test database migrated to the latest migration, with no rows."""
+    command.upgrade(Config(str(REPO / "alembic.ini")), "head")
+    return empty_database
