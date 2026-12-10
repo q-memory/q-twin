@@ -1,20 +1,32 @@
-"""The project calls (B§3.3): create, list, read one, rename.
+"""The project calls (B§3.3): create, list, read one, rename; read a saved version, save a new one.
 
 A project answer is the list item `{project_id, name, created_from, current_version, updated, worst_label, last_run}`;
 the answer for one project adds `versions: [{n, created}]`, oldest first. Every query goes through `engine.scope`, so
 another tenant's project answers 404 exactly as an id that never existed. `_examples` is read-only.
+
+A project is created `from: blank` with no version, or `from: example:<name>` with the example's newest six texts as
+version 1 (a 400 when there is no such example); the copy is the workspace's own and shares nothing with the example.
+
+A version is `{n, files, form_state, validate, created}` and never changes. A save validates the six texts
+(`engine.api.packs.validate_files`): when `ok` it stores version n+1 with the whole answer and moves the project's
+`current_version` and `updated` in the same transaction; when not, it answers 200 `{saved: false, validate}`, stores
+nothing and leaves its key free.
 """
 from __future__ import annotations
 
+import json
 import re
 import uuid
 from datetime import UTC, datetime
+from typing import Annotated, Any
 
 import sqlalchemy as sa
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Path, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.dialects.postgresql import distinct_on, insert
 
+from engine.api import examples
+from engine.api.packs import validate_files
 from engine.errors import EngineError
 from engine.scope import get_one, scoped
 from engine.tables import pack_version, run
@@ -25,8 +37,13 @@ router = APIRouter()
 
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 SOURCE = re.compile(r"blank|import|example:[a-z0-9-]+")
+EXAMPLE = "example:"
 # A user's project id. An example's project id is its name, `[a-z0-9-]+`; the underscore keeps the two apart.
 ID_PREFIX = "p_"
+# The largest `form_state`, in bytes of its JSON as web's mock measures it (`json.dumps`).
+MAX_FORM_STATE = 256 * 1024
+# A version number: a whole number from 1 that fits the column.
+VersionNumber = Annotated[int, Path(ge=1, le=2**31 - 1)]
 
 
 class NewProject(BaseModel):
@@ -42,6 +59,13 @@ class Rename(BaseModel):
     name: str
 
 
+class NewVersion(BaseModel):
+    tenant: TenantField
+    idempotency_key: str = Field(min_length=1, max_length=128)
+    files: Any                                   # the six texts; `validate_files` refuses anything else with a 400
+    form_state: dict | None = None
+
+
 def _time(value: datetime) -> str:
     return value.astimezone(UTC).isoformat()
 
@@ -55,15 +79,15 @@ def _check_name(name: str) -> None:
         raise _bad("name", "name must be 1 to 64 lower-case letters, digits or '-', starting with a letter or digit")
 
 
-def _check_source(body: NewProject) -> None:
+def _check_source(body: NewProject) -> str | None:
+    """The example's name when the project starts from one, else None."""
     if not SOURCE.fullmatch(body.source):
         raise _bad("from", "from must be blank, import or example:<name>")
     if body.source == "import":
         raise _bad("from", "Importing a pack is not available yet: start from blank")
-    if body.source != "blank":
-        raise _bad("from", "Starting from an example is not available yet: start from blank")
     if body.files is not None:
         raise _bad("files", "files are sent only with from: import")
+    return body.source.removeprefix(EXAMPLE) if body.source.startswith(EXAMPLE) else None
 
 
 def _summaries() -> sa.Select:
@@ -121,14 +145,20 @@ def list_projects(tenant: TenantQuery, request: Request) -> list[dict]:
 
 @router.post("/projects", status_code=201)
 def create_project(body: NewProject, request: Request) -> dict:
-    """A new project with no version. A repeated key returns the first answer and creates nothing."""
+    """A new project: from blank with no version; from an example with the example's newest six texts as version 1
+    when they validate (they did when the example was loaded). A repeated key returns the first answer and creates
+    nothing."""
     tenant = writable(body.tenant)
     with _db(request).connect() as connection:
         found = _by_key(connection, tenant, body.idempotency_key)
         if found is not None:
             return _one(connection, tenant, found)
-    _check_name(body.name)
-    _check_source(body)
+        _check_name(body.name)
+        example = _check_source(body)
+        files = examples.newest_files(connection, example) if example is not None else None
+    if example is not None and files is None:
+        raise examples.unknown(example)
+    answer = validate_files(files) if files is not None else None
     with _db(request).begin() as connection:
         # Two requests with one key at once: the unique index lets one in; the other reads what it made.
         made = connection.execute(
@@ -137,6 +167,8 @@ def create_project(body: NewProject, request: Request) -> dict:
             .on_conflict_do_nothing(index_elements=[projects.c.tenant, projects.c.idempotency_key],
                                     index_where=projects.c.deleted.is_(None))
             .returning(projects.c.id)).scalar()
+        if made is not None and answer is not None and answer["ok"]:
+            add_version(connection, tenant, made, files, answer)
         return _one(connection, tenant, made or _by_key(connection, tenant, body.idempotency_key))
 
 
@@ -158,3 +190,88 @@ def rename_project(project: str, body: Rename, request: Request) -> dict:
         if renamed.rowcount == 0:
             raise EngineError(404, "not_found", "Not found")
         return _one(connection, tenant, project)
+
+
+# Versions.
+
+def _version_by_key(connection: sa.Connection, tenant: str, key: str) -> dict | None:
+    """The first answer of a save with this key, under any of the tenant's projects that is not deleted."""
+    statement = (sa.select(pack_version.c.n, pack_version.c.validate).select_from(projects.join(pack_version))
+                 .where(pack_version.c.idempotency_key == key))
+    row = connection.execute(scoped(statement, tenant)).first()
+    return {"n": row.n, "validate": row.validate} if row is not None else None
+
+
+def _check_form_state(form_state: dict | None) -> None:
+    if form_state is not None and len(json.dumps(form_state).encode()) > MAX_FORM_STATE:
+        raise _bad("form_state", f"form_state is over {MAX_FORM_STATE // 1024} kB")
+
+
+@router.get("/projects/{project}/versions/{n}")
+def get_version(project: str, n: VersionNumber, tenant: TenantQuery, request: Request) -> dict:
+    statement = (sa.select(pack_version.c.n, pack_version.c.files, pack_version.c.form_state,
+                           pack_version.c.validate, pack_version.c.created)
+                 .select_from(projects.join(pack_version))
+                 .where(projects.c.id == project, pack_version.c.n == n))
+    with _db(request).connect() as connection:
+        row = get_one(connection, statement, tenant)
+    return {"n": row.n, "files": row.files, "form_state": row.form_state, "validate": row.validate,
+            "created": _time(row.created)}
+
+
+@router.post("/projects/{project}/versions", status_code=201)
+def save_version(project: str, body: NewVersion, request: Request, response: Response) -> dict:
+    """Validate; when ok, save version n+1 (201 `{n, validate}`); when not, 200 `{saved: false, validate}`.
+
+    A repeated key returns the first answer. Saves of one project are taken one at a time (the project row is
+    locked), so two at once get n and n+1.
+    """
+    tenant = writable(body.tenant)
+    with _db(request).connect() as connection:
+        get_one(connection, sa.select(projects.c.id).where(projects.c.id == project), tenant)
+        first = _version_by_key(connection, tenant, body.idempotency_key)
+    if first is not None:
+        return first
+    _check_form_state(body.form_state)
+    answer = validate_files(body.files)
+    if not answer["ok"]:
+        response.status_code = 200
+        return {"saved": False, "validate": answer}
+    with _db(request).begin() as connection:
+        lock_project(connection, tenant, project)
+        first = _version_by_key(connection, tenant, body.idempotency_key)    # a save with this key that just ended
+        if first is not None:
+            return first
+        n = add_version(connection, tenant, project, body.files, answer, form_state=body.form_state,
+                        key=body.idempotency_key)
+    return {"n": n, "validate": answer}
+
+
+def lock_project(connection: sa.Connection, tenant: str, project_id: str) -> sa.Row:
+    """The project's row `{id, current_version}`, locked until the caller's transaction ends, or a 404. Saves of one
+    project lock it first, so they are taken one at a time."""
+    return get_one(connection, sa.select(projects.c.id, projects.c.current_version)
+                   .where(projects.c.id == project_id).with_for_update(), tenant)
+
+
+def add_version(connection: sa.Connection, tenant: str, project_id: str, files: dict[str, str],
+                answer: dict[str, Any], *, form_state: dict | None = None, key: str | None = None) -> int:
+    """Save version n+1 of a project in the caller's transaction and return n: the six texts, the whole validate
+    answer (`validate_files`, which must be `ok`) and its `worst_label`, `form_state` (SQL NULL when None) and the
+    key (None for a version the example loader or a copy of an example writes). The project's `current_version`
+    and `updated` (the version's `created`) move with it.
+
+    The caller holds the project: locked with `lock_project`, or created in the same transaction. It checks
+    `writable()` itself where a request names the tenant; the example loader writes under `_examples`.
+    """
+    last = connection.execute(scoped(sa.select(sa.func.max(pack_version.c.n))
+                                     .select_from(projects.join(pack_version))
+                                     .where(projects.c.id == project_id), tenant)).scalar()
+    n = (last or 0) + 1
+    created = connection.execute(pack_version.insert().values(
+        project_id=project_id, n=n, files=files, validate=answer, worst_label=answer["worst_label"],
+        form_state=sa.null() if form_state is None else form_state,
+        idempotency_key=key).returning(pack_version.c.created)).scalar_one()
+    connection.execute(scoped(sa.update(projects).where(projects.c.id == project_id)
+                              .values(current_version=n, updated=created), tenant))
+    return n

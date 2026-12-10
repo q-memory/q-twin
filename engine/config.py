@@ -42,7 +42,9 @@ class Settings:
         return self.env == "production"
 
 
-def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
+def load_settings(environ: Mapping[str, str] | None = None, *, token: bool = True) -> Settings:
+    """The settings from `environ` (the process's environment when None). `token=False` is for the worker, which
+    answers no request: the service token may then be missing, but a token that is set must still be safe."""
     e = os.environ if environ is None else environ
     errors: list[str] = []
 
@@ -89,7 +91,7 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         errors.append("QTWIN_ENGINE_DATABASE_URL must be set: the engine has no default database")
     elif not s.database_url.startswith("postgresql"):
         errors.append("QTWIN_ENGINE_DATABASE_URL must be a PostgreSQL URL (postgresql+psycopg://...)")
-    if not s.token:
+    if token and not s.token:
         errors.append("QTWIN_ENGINE_TOKEN must be set: the service token web sends with every request")
     if s.worker_heartbeat_s >= 1 and 1 <= s.worker_lost_s < 2 * s.worker_heartbeat_s:
         errors.append(f"QTWIN_WORKER_LOST_S ({s.worker_lost_s}) must be at least twice QTWIN_WORKER_HEARTBEAT_S "

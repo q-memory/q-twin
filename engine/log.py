@@ -34,5 +34,8 @@ def init_error_reports(settings: Settings) -> bool:
         import sentry_sdk
     except ImportError as missing:
         raise ConfigError("SENTRY_DSN is set but sentry-sdk is not installed: install the `sentry` extra") from missing
-    sentry_sdk.init(dsn=settings.sentry_dsn, environment=settings.sentry_environment, send_default_pii=False)
+    # No frame's local values (the ASGI scope among them holds the raw Authorization header) and no request body
+    # (a user's pack texts) are sent: an error report carries the stack and the message only (W-06).
+    sentry_sdk.init(dsn=settings.sentry_dsn, environment=settings.sentry_environment, send_default_pii=False,
+                    include_local_variables=False, max_request_body_size="never")
     return True

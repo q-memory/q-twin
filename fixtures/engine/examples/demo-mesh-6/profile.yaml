@@ -5,9 +5,13 @@ chip:
 optics:
   loss_per_mzi_db: {label: "Loss per MZI", value: 0.2, unit: dB, status: literature, source: "made-up example"}
   edge_coupler_db: {label: "Edge coupler, per facet", value: 1.0, unit: dB, status: target, source: "made-up example", corners: {best: 0.7, weak: 1.8}}
+  mmi_split_pct: {label: "MMI split, nominal", value: 50, unit: "%", status: target, source: "made-up example"}
+  mmi_split_spread_pct: {label: "MMI split spread", value: [1, 2], unit: "± %", status: target, source: "made-up example"}
 heaters:
   p_pi_undercut_mW: {label: "Pπ, undercut heater", value: [2, 5], unit: mW, status: target + inference, source: "made-up example"}
   crosstalk_neighbour_pct: {label: "Heater crosstalk, neighbour", value: 3, unit: "% of self", status: target, source: "made-up example"}
+  response_undercut_ms: {label: "Heater response τ, undercut", value: [0.3, 0.6], unit: ms, status: target, source: "made-up example"}
+  drift_mrad_per_min: {label: "Phase drift, planning rate", value: 5, unit: "mrad/min", status: target + inference, source: "made-up example"}
 loss_budget:
   edge_in: {label: "Edge coupler in", value: 1.0, unit: dB, status: target, source: "made-up example"}
   mesh_6: {label: "Mesh, 6 deep × 0.2 dB", value: 1.2, unit: dB, status: literature, source: "made-up example"}

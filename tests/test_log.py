@@ -50,7 +50,8 @@ def test_error_reports_never_send_personal_data(monkeypatch):
     monkeypatch.setitem(sys.modules, "sentry_sdk", fake)
     settings = load_settings({**DEV, "SENTRY_DSN": "https://key@errors.example/1", "SENTRY_ENVIRONMENT": "staging"})
     assert init_error_reports(settings) is True
-    assert calls == [{"dsn": "https://key@errors.example/1", "environment": "staging", "send_default_pii": False}]
+    assert calls == [{"dsn": "https://key@errors.example/1", "environment": "staging", "send_default_pii": False,
+                      "include_local_variables": False, "max_request_body_size": "never"}]
 
 
 def test_a_dsn_without_the_extra_installed_is_a_clear_error(monkeypatch):

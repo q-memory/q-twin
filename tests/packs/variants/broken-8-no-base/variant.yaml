@@ -1,0 +1,4 @@
+# Broken on purpose: rule 8, a variant that names no `base`.
+change: "mesh.family reck"
+version: "0.1-no-base"
+design: {mesh: {family: reck}}

@@ -1,0 +1,6 @@
+# Made-up test numbers.
+optics:
+  loss_per_mzi_db: {label: "Loss per MZI", value: 0.3, unit: dB, status: literature, source: "made-up test"}
+  edge_coupler_db: {value: [1.0, 2.0], unit: dB, status: target + inference, source: "made-up test", corners: {best: 0.8}}
+heaters:
+  p_pi_mW: {value: 25, unit: mW, status: measured, source: "made-up test", measured_on: 2026-12-01, measurement: "made-up bench run", spread_pct: 5}

@@ -102,6 +102,15 @@ def test_the_image_takes_the_commit_and_the_version_as_build_arguments(dockerfil
     assert re.search(r"^ENV QTWIN_GIT_COMMIT=\$\{?QTWIN_GIT_COMMIT", dockerfile, re.MULTILINE)
 
 
+def test_the_image_copies_every_package_the_project_installs(dockerfile):
+    """The studies import `theme`; a package left out of the image installs nothing and fails at run time."""
+    include = re.search(r"^include = \[(.*)\]", (REPO / "pyproject.toml").read_text(), re.MULTILINE).group(1)
+    packages = re.findall(r'"([a-z_]+)\*"', include)
+    assert {"engine", "qmemory_sim", "studies", "theme"} <= set(packages)
+    for package in packages:
+        assert re.search(rf"^COPY {package} \./{package}$", dockerfile, re.MULTILINE), package
+
+
 def test_no_secret_is_built_into_the_image(dockerfile):
     assert not re.search(r"TOKEN|PASSWORD|DATABASE_URL|SENTRY_DSN", dockerfile)
 
@@ -110,3 +119,129 @@ def test_the_build_context_leaves_private_files_out():
     ignored = (REPO / ".dockerignore").read_text().split()
     for pattern in (".env", "md", "data", ".venv", ".git"):
         assert pattern in ignored, pattern
+
+
+# ----- the worker (J-04)
+
+
+def test_the_worker_runs_the_same_image_with_its_own_command(compose):
+    services = compose["services"]
+    assert "engine-worker" in services
+    worker = services["engine-worker"]
+    assert worker["image"] == services["engine-api"]["image"]
+    assert worker["command"] == ["python", "-m", "engine.worker"]
+    assert "build" not in worker and "expose" not in worker
+
+
+def test_the_worker_waits_for_the_api_which_migrates_the_database(compose):
+    assert compose["services"]["engine-worker"]["depends_on"]["engine-api"]["condition"] == "service_healthy"
+
+
+def test_the_worker_shares_the_data_volume_and_the_database_with_the_api(compose):
+    api, worker = compose["services"]["engine-api"], compose["services"]["engine-worker"]
+    assert "engine-data:/data" in api["volumes"] and "engine-data:/data" in worker["volumes"]
+    assert environment(worker)["QTWIN_ENGINE_DATABASE_URL"] == environment(api)["QTWIN_ENGINE_DATABASE_URL"]
+
+
+def test_the_worker_gets_its_settings_and_no_service_token(compose):
+    env = environment(compose["services"]["engine-worker"])
+    for name in ("QTWIN_WORKER_SLOTS", "QTWIN_WORKER_CORES", "QTWIN_WORKER_HEARTBEAT_S", "QTWIN_WORKER_LOST_S"):
+        assert name in env, name
+    assert "QTWIN_ENGINE_TOKEN" not in env and "QTWIN_ENGINE_TOKEN_NEXT" not in env
+
+
+def test_the_worker_container_has_one_cpu_and_memory_cap_from_variables(compose):
+    worker = compose["services"]["engine-worker"]
+    for key in ("cpus", "mem_limit"):
+        assert VARIABLE.search(str(worker[key])), key
+    assert "stop_grace_period" in worker
+
+
+# ----- the image (W-03): the examples folder, the hashed lock, the pinned base image and CI (F10)
+
+
+def test_the_examples_folder_is_mounted_read_only_for_the_operator(compose):
+    """`python -m engine.examples load /examples` runs in engine-api (X-02). The folder is a compose variable whose
+    default is the repository's own made-up packs, so no default names a folder of the server."""
+    api = compose["services"]["engine-api"]
+    mounts = [m for m in api["volumes"] if isinstance(m, str) and m.rsplit(":", 2)[1:2] == ["/examples"]]
+    assert len(mounts) == 1, api["volumes"]
+    match = VARIABLE.fullmatch(mounts[0].rsplit(":", 2)[0])
+    assert match and match.group(1) == "QTWIN_EXAMPLES_DIR" and match.group(2) == ":-", mounts[0]
+    default = match.group(3)
+    assert default.startswith("./") and (REPO / default).is_dir(), default
+    assert mounts[0].endswith(":/examples:ro")
+    assert "/examples" not in str(compose["services"]["engine-worker"]["volumes"])
+
+
+def test_the_examples_folder_setting_is_in_the_example_file():
+    assert read_env_file(REPO / ".env.example").get("QTWIN_EXAMPLES_DIR", "").startswith("./")
+
+
+def lock_pins() -> dict[str, list[str]]:
+    """constraints/engine.txt as {name: [hashes]}."""
+    pins: dict[str, list[str]] = {}
+    name = None
+    for line in (REPO / "constraints" / "engine.txt").read_text().splitlines():
+        if match := re.match(r"^([A-Za-z0-9_.-]+)==\S+", line):
+            name = match.group(1).lower().replace("_", "-")
+            pins[name] = []
+        elif match := re.search(r"--hash=sha256:([0-9a-f]{64})", line):
+            pins[name].append(match.group(1))
+    return pins
+
+
+def test_every_pin_of_the_lock_carries_its_hashes():
+    pins = lock_pins()
+    assert pins and all(pins.values()), sorted(name for name, hashes in pins.items() if not hashes)
+    assert "setuptools" in pins, "the build backend is installed from the lock too"
+
+
+def test_the_lock_covers_what_the_image_installs():
+    """The `engine` and `sentry` extras and the base dependencies of pyproject.toml; `make lock` rewrites the file."""
+    import tomllib
+
+    project = tomllib.loads((REPO / "pyproject.toml").read_text())["project"]
+    wanted = project["dependencies"] + project["optional-dependencies"]["engine"]
+    wanted += project["optional-dependencies"]["sentry"]
+    names = {re.match(r"[A-Za-z0-9_.-]+", item).group(0).lower().replace("_", "-") for item in wanted}
+    missing = sorted(names - set(lock_pins()))
+    assert not missing, f"run `make lock`: {missing}"
+
+
+def test_the_image_installs_only_from_the_hashed_lock(dockerfile):
+    assert re.search(r"pip install --require-hashes --no-deps -r constraints/engine\.txt", dockerfile)
+    assert re.search(r"pip install --no-deps --no-build-isolation --no-index \.", dockerfile)
+    assert "pip check" in dockerfile
+    assert re.search(r"^COPY constraints/engine\.txt ", dockerfile, re.MULTILINE)
+
+
+def test_the_base_image_is_pinned_by_digest(dockerfile):
+    assert re.search(r"^FROM python:3\.12-slim@sha256:[0-9a-f]{64}$", dockerfile, re.MULTILINE)
+
+
+def test_the_image_never_installs_the_private_plug_in(dockerfile):
+    """The image installs the lock and the project, nothing else (N-5 decides only about the hosted image)."""
+    installs = re.findall(r"pip install ([^\\&\n]*)", dockerfile)
+    assert sorted(i.strip() for i in installs) == [
+        "--no-deps --no-build-isolation --no-index .", "--require-hashes --no-deps -r constraints/engine.txt"]
+    assert not any("calibration" in name for name in lock_pins())
+
+
+@pytest.fixture(scope="module")
+def workflow():
+    return (REPO / ".github" / "workflows" / "ci.yml").read_text()
+
+
+def test_every_action_is_pinned_by_commit_with_its_tag_in_a_comment(workflow):
+    uses = re.findall(r"uses:\s*(\S+)(.*)$", workflow, re.MULTILINE)
+    assert uses
+    for action, rest in uses:
+        assert re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", action), action
+        assert re.search(r"#\s*v\d+\.\d+\.\d+", rest), f"{action}: no tag in a comment"
+
+
+def test_ci_audits_the_lock_and_pins_its_tools(workflow):
+    assert re.search(r"pip-audit\b.*--require-hashes.*-r constraints/engine\.txt", workflow)
+    for tool in ("pip-audit", "pip-licenses"):
+        assert re.search(rf"pip install [^\n]*{tool}==\d", workflow), tool

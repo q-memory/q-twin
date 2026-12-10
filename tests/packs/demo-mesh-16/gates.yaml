@@ -1,0 +1,8 @@
+# Made-up example gates.
+gates:
+  - {id: G1, name: calibration error, threshold: "< 1 %", metric: "amplitude error, mean", study: S-2, status: target, source: "made-up example"}
+  - {id: G2, name: MZI extinction, threshold: "> 25 dB", metric: "extinction, worst MZI", study: S-2, status: target, source: "made-up example"}
+  - {id: G3, name: loss per MZI, threshold: "≤ 0.15 dB", metric: S-1 loss per MZI, study: S-1, status: target, source: "made-up example"}
+  - {id: G4, name: error after drift, threshold: "< 2 % over 30 min", metric: "amplitude error after drift", study: S-5, status: target, source: "made-up example"}
+  - {id: G5, name: HOM visibility, threshold: "≥ 90 %", metric: visibility, study: S-3, status: target, source: "made-up example"}
+  - {id: G6, name: effective bits, threshold: "≥ 4 bits", metric: bits, study: S-6, status: target, source: "made-up example"}

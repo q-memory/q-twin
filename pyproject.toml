@@ -26,7 +26,7 @@ engine = [
     "structlog>=24.1",
 ]
 # Error reports are a switch: install with .[sentry] only where SENTRY_DSN is set.
-sentry = ["sentry-sdk>=2.0"]
+sentry = ["sentry-sdk>=2.0,<3"]  # 3.x drops the options engine/log.py sets (send_default_pii, include_local_variables)
 dev = [
     "pytest>=8.0",
     "hypothesis>=6.100",

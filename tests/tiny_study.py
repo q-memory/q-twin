@@ -17,12 +17,14 @@ from qmemory_sim.labels import Verdict
 from qmemory_sim.packs import load_pack
 from qmemory_sim.pdk import AdapterUnavailable
 from studies._run import (
+    ALL,
     Inputs,
-    corners_of,
+    RunMeta,
     number,
     open_adapter,
     parse_study_args,
     root_attrs,
+    run_all,
     run_dir,
     study_parser,
     verdict_le,
@@ -35,7 +37,7 @@ STUDY_ID = "S-0"
 TITLE = "Tiny test study"
 
 
-def run(design, corner, designs, results, pdk=None, seeds="1000:3"):
+def run(design, corner, designs, results, pdk=None, seeds="1000:3", meta=None):
     started = time.monotonic()
     pack = load_pack(designs, design)
     adapter = open_adapter(pdk, pack)
@@ -52,7 +54,8 @@ def run(design, corner, designs, results, pdk=None, seeds="1000:3"):
     now = datetime.now()
     d = run_dir(results, STUDY_N, pack.name, corner, now)
     (d / "report.md").write_text(f"# {STUDY_ID} {TITLE}\n\n{total:.2f} dB\n", encoding="utf-8")
-    root = root_attrs(pack, adapter, corner, inp.worst(), seeds, started, now, calibration=choice)
+    root = root_attrs(pack, adapter, corner, inp.worst(), seeds, started, now, calibration=choice, study=STUDY_ID,
+                      run_id=d.name, meta=meta)
     root.update({"state": "done", "verdict": overall.value, "summary": f"{total:.2f} dB"})
     write_h5(d / "results.h5", root, gates)
     return d
@@ -61,13 +64,15 @@ def run(design, corner, designs, results, pdk=None, seeds="1000:3"):
 def main(argv=None) -> int:
     parser = study_parser(STUDY_ID, TITLE, seeds="1000:3")
     args = parse_study_args(parser, argv)
-    for c in corners_of(args):
-        try:
-            d = run(args.pack_name, c, args.pack_root, args.results, args.pdk, args.seeds)
-        except AdapterUnavailable as exc:
-            print(f"PDK not available: {exc}", file=sys.stderr)
-            return 2
-        print(d)
+    def one(corner):
+        return run(args.pack_name, corner, args.pack_root, args.results, args.pdk, args.seeds, RunMeta.of(args))
+
+    try:
+        d = run_all(one) if args.corner == ALL else one(args.corner)   # `all` is one run of three corners (J-10)
+    except AdapterUnavailable as exc:
+        print(f"PDK not available: {exc}", file=sys.stderr)
+        return 2
+    print(d)
     return 0
 
 

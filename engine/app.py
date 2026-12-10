@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, FastAPI
 
 import engine
 from engine import errors
-from engine.api import health, projects, workers
+from engine.api import archive, examples, health, jobs, packs, projects, registry, runs, tenants, workers
 from engine.auth import require_token
 from engine.config import Settings, load_settings
 from engine.db import make_engine
@@ -37,6 +37,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     v1 = APIRouter(prefix="/v1", dependencies=[Depends(require_token)])
     v1.include_router(health.router)
     v1.include_router(workers.router)
+    v1.include_router(registry.router)
+    v1.include_router(packs.router)
     v1.include_router(projects.router)
+    v1.include_router(jobs.router)
+    v1.include_router(runs.router)
+    v1.include_router(examples.router)
+    v1.include_router(tenants.router)
+    v1.include_router(archive.router)
     app.include_router(v1)
     return app

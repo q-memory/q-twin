@@ -139,6 +139,17 @@ def test_the_example_file_is_refused_in_production():
     assert "QTWIN_ENGINE_TOKEN" in text and "QTWIN_DATA" in text
 
 
+def test_the_example_file_says_what_production_refuses_and_what_it_does_not_check(tmp_path):
+    """F16: production refuses the example's token and a missing data folder, nothing else of it (the database URL
+    and the Postgres password pass), so the file must not say that every value is refused."""
+    example = read_env_file(REPO / ".env.example")
+    s = load_settings({**example, "QTWIN_ENV": "production", "QTWIN_ENGINE_TOKEN": "s" * 32, "QTWIN_DATA": str(tmp_path)})
+    assert s.database_url == example["QTWIN_ENGINE_DATABASE_URL"]
+    header = (REPO / ".env.example").read_text().split("\n\n", 1)[0]
+    assert "refuses to start with them" not in header
+    assert "QTWIN_ENGINE_TOKEN" in header and "QTWIN_DATA" in header and "does not check" in header
+
+
 def test_the_database_must_be_postgresql():
     assert "QTWIN_ENGINE_DATABASE_URL" in problems({**DEV, "QTWIN_ENGINE_DATABASE_URL": "sqlite:///engine.db"})
 
@@ -146,3 +157,12 @@ def test_the_database_must_be_postgresql():
 def test_the_commit_comes_from_the_build():
     assert load_settings({**DEV, "QTWIN_GIT_COMMIT": "abc1234"}).git_commit == "abc1234"
     assert load_settings(DEV).git_commit == "unknown"
+
+
+def test_the_worker_starts_without_the_service_token(tmp_path):
+    """The worker answers no request, so its container is not given the token web sends (J-04)."""
+    assert load_settings({"QTWIN_ENGINE_DATABASE_URL": DEV["QTWIN_ENGINE_DATABASE_URL"]}, token=False).token == ""
+    assert load_settings(production(tmp_path, QTWIN_ENGINE_TOKEN=None), token=False).production
+    assert "QTWIN_ENGINE_TOKEN" in problems(production(tmp_path, QTWIN_ENGINE_TOKEN="short"))
+    with pytest.raises(ConfigError, match="QTWIN_ENGINE_TOKEN"):
+        load_settings(production(tmp_path, QTWIN_ENGINE_TOKEN="short"), token=False)

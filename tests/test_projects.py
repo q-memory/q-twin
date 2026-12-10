@@ -115,9 +115,9 @@ def test_a_deleted_project_frees_its_key(client, database):
     assert again.status_code == 201 and again.json()["project_id"] != first
 
 
-@pytest.mark.parametrize("source", ["example:demo-mesh-6", "import"])
-def test_from_an_example_or_an_import_is_not_available_yet(client, database, source):
-    answer = create(client, source=source)
+def test_from_an_import_is_not_available_yet(client, database):
+    """From an example is built (X-04, tests/test_examples_api.py); an import waits for K-09."""
+    answer = create(client, source="import")
     assert answer.status_code == 400
     error = answer.json()["error"]
     assert error["code"] == "bad_request" and "not available yet" in error["message"]

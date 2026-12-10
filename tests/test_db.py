@@ -26,6 +26,10 @@ def tables(db, schema):
     return set(sqlalchemy.inspect(db).get_table_names(schema=schema))
 
 
+def columns(db, table):
+    return {column["name"] for column in sqlalchemy.inspect(db).get_columns(table, schema=SCHEMA)}
+
+
 def test_migrating_creates_the_schema_with_its_own_history(empty_database):
     command.upgrade(config(), "head")
     assert SCHEMA in sqlalchemy.inspect(empty_database).get_schema_names()
@@ -63,6 +67,16 @@ def test_the_tables_in_code_are_the_tables_the_migrations_make(empty_database):
 
 def test_each_migration_downgrades(empty_database):
     command.upgrade(config(), "head")
+    assert "idempotency_key" in columns(empty_database, "pack_version")
+    command.downgrade(config(), "0005")
+    assert "idempotency_key" not in columns(empty_database, "pack_version")
+    assert "attributes" in columns(empty_database, "run")
+    command.downgrade(config(), "0004")
+    assert "attributes" not in columns(empty_database, "run")
+    assert "workspace_deleted" in columns(empty_database, "project")
+    command.downgrade(config(), "0003")
+    assert "workspace_deleted" not in columns(empty_database, "project")
+    assert tables(empty_database, SCHEMA) == PROJECTS | JOBS | {"alembic_version"}
     command.downgrade(config(), "0002")
     assert tables(empty_database, SCHEMA) == PROJECTS | {"alembic_version"}
     command.downgrade(config(), "0001")
@@ -198,6 +212,16 @@ def test_a_run_id_is_unique_within_a_tenant(database):
         add_run(connection)
         add_run(connection, OTHER)
     refused(database, add_run)
+
+
+def test_a_run_keeps_its_root_attributes_as_json(database):
+    with database.begin() as connection:
+        connection.execute(run.insert().values(run_id="r1", tenant=TENANT, project="p1", study="S-2", corner="all",
+                                               pack_version=1))
+        connection.execute(run.insert().values(run_id="r2", tenant=TENANT, project="p1", study="S-2", corner="all",
+                                               pack_version=1, attributes={"seeds": "1000:50", "rung": "none"}))
+        rows = {row.run_id: row.attributes for row in connection.execute(sqlalchemy.select(run))}
+    assert rows == {"r1": {}, "r2": {"seeds": "1000:50", "rung": "none"}}
 
 
 def test_runs_are_indexed_by_tenant_project_and_created(database):

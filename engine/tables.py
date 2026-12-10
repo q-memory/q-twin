@@ -47,6 +47,8 @@ project = sa.Table(
     _now("created"),
     _now("updated"),
     _time("deleted"),
+    # Set on every row of the tenant by a workspace delete (U-04); the worker's purge reads it (D-B-9).
+    _time("workspace_deleted"),
     safe_id("project", "id"),
     # Deleting a project frees its key.
     sa.Index("project_key", "tenant", "idempotency_key", unique=True, postgresql_where=sa.text("deleted IS NULL")),
@@ -62,8 +64,13 @@ pack_version = sa.Table(
     sa.Column("form_state", JSONB),                   # the builder's own JSON; the engine never reads it
     sa.Column("validate", JSONB, nullable=False),     # the answer of validate, as it was given
     sa.Column("worst_label", sa.String(32)),
+    # The key it was saved with, unique within the project (the save looks it up across the tenant). Null for a
+    # version the operator's command or an example wrote.
+    sa.Column("idempotency_key", sa.Text),
     _now("created"),
     sa.CheckConstraint("n >= 1", name="pack_version_n_positive"),
+    sa.Index("pack_version_key", "project_id", "idempotency_key", unique=True,
+             postgresql_where=sa.text("idempotency_key IS NOT NULL")),
 )
 
 job = sa.Table(
@@ -86,6 +93,9 @@ job = sa.Table(
     sa.Column("reason", sa.String(16)),
     sa.Column("log_tail", sa.Text),
     sa.Column("run_s", sa.Integer),
+    # S-8 only: the other packs it compares, [{project, version}], all of the job's tenant (D-B-5). Null otherwise.
+    sa.Column("compare", JSONB),
+    sa.Column("first_position", sa.Integer),          # what the create call answered; a repeated key returns it
     _now("created"),
     _time("started"),
     _time("finished"),
@@ -119,8 +129,10 @@ run = sa.Table(
     sa.Column("calibration_method", sa.String(64)),
     sa.Column("verdict", sa.String(16)),
     sa.Column("evidence_label", sa.String(32)),
-    sa.Column("bytes", sa.BigInteger, nullable=False, server_default="0"),
+    sa.Column("bytes", sa.BigInteger, nullable=False, server_default="0"),   # the run folder's total
     _now("created"),
+    # The root attributes of `results.h5` as the readers give them (the run header), so a list opens no file.
+    sa.Column("attributes", JSONB, nullable=False, server_default=sa.text("'{}'::jsonb")),
     safe_id("run", "run_id"),
     one_of("run", "corner", CORNERS),
     sa.Index("run_tenant_project_created", "tenant", "project", "created"),

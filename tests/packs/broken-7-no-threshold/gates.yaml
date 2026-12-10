@@ -1,0 +1,4 @@
+# Broken on purpose: rule 7, a gate has no `threshold`.
+# Made-up test gates.
+gates:
+  - {id: G1, name: loss, metric: fibre to fibre, study: S-1, status: target, source: "made-up test"}

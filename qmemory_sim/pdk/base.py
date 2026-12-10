@@ -27,6 +27,12 @@ class PdkAdapter(Protocol):
 
     Values returned carry status ``literature`` and source "PDK <package> <version>";
     a profile value with the same key overrides them, and the report prints both.
+
+    An adapter may also declare ``capabilities``, a set of the element kinds it gives values for
+    (for example ``{"mmi2x2", "grating_coupler"}``). A study asks :func:`supplies` before it asks
+    for a kind it cannot count on, and never tests an adapter's name. ``capabilities`` is not part
+    of the protocol, so an adapter without it still conforms; it then supplies nothing a study must
+    ask about first.
     """
 
     name: str
@@ -40,3 +46,8 @@ class PdkAdapter(Protocol):
 
     def netlist(self, design: Any) -> Any | None:
         """gdsfactory netlist when a layout exists."""
+
+
+def supplies(adapter: Any, kind: str) -> bool:
+    """Whether ``adapter`` declares a value for element ``kind`` in its ``capabilities``."""
+    return kind in frozenset(getattr(adapter, "capabilities", ()) or ())

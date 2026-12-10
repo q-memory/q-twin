@@ -1,0 +1,4 @@
+adapter: generic_specs
+pin: null
+map: {splitter: mmi2x2, heater: ht_standard}
+run_pdk: pack

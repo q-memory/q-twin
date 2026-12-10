@@ -1,6 +1,7 @@
 """GET /v1/tenants/{tenant}/usage (B§3.8): runs, run time and storage of one tenant, read from the tables only.
 The tests insert the rows the worker will write (J-04, J-07). They need PostgreSQL."""
 import json
+import os
 from datetime import UTC, datetime
 
 import contract_tools
@@ -288,3 +289,28 @@ def test_the_number_of_queries_does_not_grow_with_the_rows(db, http):
     assert answer["storage_bytes"] == 40 * (3 * text_bytes(texts()) + 25 * 10)
     assert len(answer["by_project"]) == 40
     assert len(statements) <= 4
+
+
+def test_usage_opens_no_file_on_a_tenant_with_many_runs(db, http, monkeypatch):
+    """The bytes come from the `run` rows: with every way of reading the data root made to fail, a tenant with
+    two thousand runs still answers, at once and right."""
+    from engine import readers
+    from engine.storage import Storage
+
+    with db.begin() as connection:
+        connection.execute(project.insert(), [{"id": f"p_{i}", "tenant": A, "name": "chip", "created_from": "blank"}
+                                              for i in range(20)])
+        connection.execute(run.insert(), [{"tenant": A, "run_id": f"r_{i}_{k}", "project": f"p_{i}", "study": "S-2",
+                                           "corner": "nominal", "pack_version": 1, "bytes": 1000 + k}
+                                          for i in range(20) for k in range(100)])
+
+    def no_file(*args, **kwargs):
+        raise AssertionError("usage read the data root")
+
+    for owner, name in ((Storage, "entries"), (Storage, "tree_bytes"), (Storage, "open_file"), (readers, "_files"),
+                        (readers, "read_header"), (readers, "run_bytes"), (os, "listdir"), (os, "scandir"),
+                        (os, "walk")):
+        monkeypatch.setattr(owner, name, no_file)
+    answer = usage(http, A)
+    assert answer["storage_bytes"] == 20 * sum(1000 + k for k in range(100))
+    assert len(answer["by_project"]) == 20

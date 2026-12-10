@@ -13,6 +13,15 @@ from engine.app import create_app
 NOT_BUILT = contract_tools.calls() - {("GET", "/v1/health"), ("GET", "/v1/workers")}
 NOT_BUILT -= {("GET", "/v1/projects"), ("POST", "/v1/projects"), ("GET", "/v1/projects/{project}"),
               ("PATCH", "/v1/projects/{project}")}
+NOT_BUILT -= {("GET", "/v1/tenants/{tenant}/usage"), ("DELETE", "/v1/tenants/{tenant}/projects/{project}"),
+              ("DELETE", "/v1/tenants/{tenant}"), ("GET", "/v1/tenants/{tenant}/projects/{project}/archive")}
+NOT_BUILT -= {("GET", "/v1/runs"), ("GET", "/v1/runs/{run_id}"), ("GET", "/v1/runs/{run_id}/files/{name}")}
+NOT_BUILT -= {("GET", "/v1/registry")}
+NOT_BUILT -= {("POST", "/v1/packs/validate"), ("GET", "/v1/projects/{project}/versions/{n}"),
+              ("POST", "/v1/projects/{project}/versions")}
+NOT_BUILT -= {("POST", "/v1/jobs"), ("GET", "/v1/jobs"), ("GET", "/v1/jobs/{job_id}"),
+              ("POST", "/v1/jobs/{job_id}/cancel")}
+NOT_BUILT -= {("GET", "/v1/examples"), ("GET", "/v1/examples/{name}")}
 
 
 def served(app) -> set[tuple[str, str]]:
@@ -44,6 +53,20 @@ def test_the_error_answers_match_the_contract(client, auth):
 def test_workers_match_the_contract(client, auth):
     contract_tools.check("GET", "/v1/workers", client.get("/v1/workers", headers=auth))
     contract_tools.check("GET", "/v1/workers", client.get("/v1/workers"))  # 401
+
+
+def test_the_registry_matches_the_contract(client, auth):
+    contract_tools.check("GET", "/v1/registry", client.get("/v1/registry", headers=auth))
+    contract_tools.check("GET", "/v1/registry", client.get("/v1/registry"))  # 401
+
+
+def test_validate_matches_the_contract(client, auth):
+    blank = dict.fromkeys(("readme", "design", "pdk", "profile", "bench", "gates"), "")
+    contract_tools.check("POST", "/v1/packs/validate", client.post("/v1/packs/validate", json={"files": blank},
+                                                                   headers=auth))            # 200, ok false
+    contract_tools.check("POST", "/v1/packs/validate", client.post("/v1/packs/validate", json={"files": {}},
+                                                                   headers=auth))            # 400
+    contract_tools.check("POST", "/v1/packs/validate", client.post("/v1/packs/validate", json={"files": blank}))
 
 
 def test_an_answer_that_breaks_the_contract_is_caught():

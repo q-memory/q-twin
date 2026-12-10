@@ -1,0 +1,5 @@
+# Broken on purpose: rule 5, the adapter is not in the registry.
+adapter: made_up_kit
+pin: null
+map: {splitter: mmi2x2, heater: ht_standard}
+run_pdk: pack

@@ -1,0 +1,3 @@
+# The build backend of pyproject.toml ([build-system] requires). The image builds the project without build
+# isolation, so the backend is installed from the hashed lock like every other dependency.
+setuptools>=69

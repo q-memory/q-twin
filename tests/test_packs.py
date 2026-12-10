@@ -1,7 +1,9 @@
-"""The pack loader and its load rules, on a small made-up pack (tests/packs/).
+"""The pack loader and its load rules, on made-up packs (tests/packs/).
 
-Each broken case copies the made-up pack to a temporary folder and changes one thing, so every
-load rule (0 to 8) is triggered at least once. C-03 adds one broken pack per rule as files.
+``tests/packs/`` holds the made-up packs: ``tiny-mesh-4``, the smallest pack the tests need; copies
+of the two example packs of ``fixtures/engine/examples/``; the variant ``tiny-mesh-4-reck``; and one
+broken pack per load rule, ``broken-<rule>-<what>``, each ``tiny-mesh-4`` with one thing changed.
+Most other cases copy ``tests/packs`` to a temporary folder and change one thing there.
 """
 
 from __future__ import annotations
@@ -84,10 +86,34 @@ def test_leaves_keep_status_inference_range_and_corners():
     assert set(p.sections()) == {"optics", "heaters"}
 
 
+GOOD = ["demo-mesh-16", "demo-mesh-6", NAME]
+
+
 def test_pack_and_variant_names():
-    assert pack_names(PACKS) == [NAME]
-    assert variant_names(PACKS) == ["tiny-mesh-4-reck"]
+    assert [n for n in pack_names(PACKS) if not n.startswith("broken-")] == GOOD
+    assert variant_names(PACKS) == ["broken-8-no-base", "tiny-mesh-4-reck"]
     assert pack_names(PACKS / "nowhere") == []
+
+
+def test_pack_names_skip_variants_private_and_hidden_folders(root):
+    (root / "private" / "secret-pack").mkdir(parents=True)
+    (root / ".hidden").mkdir()
+    assert "variants" not in pack_names(root)
+    assert pack_names(root) == pack_names(PACKS)
+
+
+@pytest.mark.parametrize("name", GOOD)
+def test_the_good_packs_load(name):
+    p = load_pack(PACKS, name)
+    assert p.version and p.date and p.calibration_method and p.gates
+    assert all(leaf.status and leaf.source for leaf in p.profile + p.bench)
+
+
+def test_the_6_mode_example_has_facet_ports_only():
+    # The encoder's mesh inputs are not facet ports; this example has no encoder at all.
+    p = load_pack(PACKS, "demo-mesh-6")
+    assert [port["role"] for port in p.ports("ports_in")] == ["photon", "reference", "loopback"]
+    assert p.encoder is None and p.design["modes"] == 6
 
 
 def test_try_load_returns_errors_as_data(root):
@@ -245,6 +271,12 @@ def test_rule_6_ports_need_roles(root):
     assert has(errors_of(root), "6", "design.yaml", "io.ports_out[0].role")
 
 
+def test_rule_6_encoder_is_not_a_port_role(root):
+    edit(root, "design.yaml", "- {role: laser, n: 1}", "- {role: encoder, n: 1}")
+    errors = errors_of(root)
+    assert has(errors, "6", "design.yaml", "io.ports_in[1].role") and has(errors, "6", "design.yaml", "encoder")
+
+
 def test_rule_6_ports_must_be_listed(root):
     edit(root, "design.yaml", "  ports_out:\n    - {role: photon, n: 4}\n", "")
     assert has(errors_of(root), "6", "design.yaml", "io.ports_out")
@@ -318,7 +350,8 @@ def test_variant_changes_one_thing_and_replaces_leaves_whole():
     assert (v.variant_of, v.variant_change, v.version) == (NAME, "mesh.family reck", "0.1-reck")
     assert v.design["mesh"]["family"] == "reck" and v.design["modes"] == base.design["modes"]
     leaf = next(leaf for leaf in v.profile if leaf.key == "loss_per_mzi_db")
-    assert (leaf.value, leaf.status, leaf.source, leaf.unit, leaf.label) == (0.4, "target", "made-up variant", None, None)
+    assert (leaf.value, leaf.status, leaf.source, leaf.unit, leaf.label, leaf.corners) == (
+        0.4, "target", "made-up variant", None, None, {})
     assert len(v.profile) == len(base.profile) + 1
 
 
@@ -345,6 +378,49 @@ def test_rule_8_variant_needs_a_base(root):
     vfile = root / "variants" / "tiny-mesh-4-reck" / "variant.yaml"
     vfile.write_text(vfile.read_text(encoding="utf-8").replace("base: tiny-mesh-4\n", ""), encoding="utf-8")
     assert has(errors_of(root, "tiny-mesh-4-reck"), "8", "variant.yaml", "base")
+
+
+# --------------------------------------------------------------------------- one broken pack per rule, as files
+
+#: pack -> the one error it gives: (rule, file, key, line).
+BROKEN_PACKS = {
+    "broken-0-yaml": ("0", "bench.yaml", "bench.yaml", 4),
+    "broken-1-no-source": ("1", "profile.yaml", "optics.loss_per_mzi_db", 4),
+    "broken-2-measured": ("2", "profile.yaml", "heaters.p_pi_mW", 7),
+    "broken-3-no-version": ("3", "README.md", "version", 1),
+    "broken-4-modes": ("4", "design.yaml", "modes", 3),
+    "broken-5-adapter": ("5", "pdk.yaml", "adapter", 2),
+    "broken-6-no-laser": ("6", "design.yaml", "encoder", 15),
+    "broken-7-no-threshold": ("7", "gates.yaml", "gates[0]", 4),
+    "broken-8-no-base": ("8", "variant.yaml", "base", 1),
+}
+YAML_FILES = ("design.yaml", "pdk.yaml", "profile.yaml", "bench.yaml", "gates.yaml")
+
+
+def test_there_is_one_broken_pack_for_every_rule():
+    assert sorted(rule for rule, *_ in BROKEN_PACKS.values()) == [str(n) for n in range(9)]
+    on_disk = [n for n in pack_names(PACKS) + variant_names(PACKS) if n.startswith("broken-")]
+    assert sorted(on_disk) == sorted(BROKEN_PACKS)
+
+
+@pytest.mark.parametrize("name", sorted(BROKEN_PACKS))
+def test_each_broken_pack_gives_its_one_error(name):
+    [e] = errors_of(PACKS, name)
+    assert (e.rule, e.file, e.key, e.line) == BROKEN_PACKS[name]
+
+
+@pytest.mark.parametrize("name", sorted(n for n in BROKEN_PACKS if n != "broken-8-no-base"))
+def test_a_broken_pack_is_the_tiny_pack_with_one_file_changed(name):
+    file = BROKEN_PACKS[name][1]
+    differ = [f for f in YAML_FILES
+              if (PACKS / name / f).read_bytes() != (PACKS / NAME / f).read_bytes()]
+    assert differ == ([] if file == "README.md" else [file])
+
+
+@pytest.mark.parametrize("name", sorted(n for n in BROKEN_PACKS if n != "broken-8-no-base"))
+def test_a_broken_pack_gives_the_same_error_from_texts(name):
+    result = load_pack_texts(texts_of(PACKS / name), name=name)
+    assert (result.errors, result.warnings) == folder_findings(PACKS, name)
 
 
 # --------------------------------------------------------------------------- the example packs
@@ -561,6 +637,13 @@ def test_texts_must_be_exactly_the_six_names(change, files):
     assert all(d["path"] == "" and d["message"] for d in exc.value.details)
 
 
+@pytest.mark.parametrize("name", ["", "..", "a/b", "/abs", ".hidden", "x" * 129, None])
+def test_texts_name_must_be_a_folder_name(name):
+    with pytest.raises(ValueError, match="folder name") as exc:
+        load_pack_texts(texts_of(PACKS / NAME), name=name)
+    assert not isinstance(exc.value, PackTextsRefused)  # the caller's mistake, not the user's texts
+
+
 def test_texts_not_a_mapping_is_refused():
     with pytest.raises(PackTextsRefused):
         load_pack_texts(["readme"])
@@ -613,3 +696,48 @@ def test_texts_never_raise_on_hostile_input(key, text):
     result = load_pack_texts(texts)
     assert result.ok == (result.pack is not None) == (not result.errors)
     assert all(isinstance(e, LoadError) for e in result.errors)
+
+
+# --------------------------------------------------------------------------- rule 0: an empty pack file (D-B-21 (1))
+
+#: Every form of a YAML file that holds nothing: the safe loader reads each as no mapping (None).
+EMPTY_TEXTS = {
+    "blank": "",
+    "blank-lines": "\n   \n\n",
+    "comments": "# only a comment\n\n   # and another\n",
+    "document-marker": "---\n",
+    "markers-and-comment": "# a comment\n---\n...\n",
+    "null": "null\n",
+    "tilde": "~\n",
+    "marker-and-null": "--- ~\n",
+}
+
+
+@pytest.mark.parametrize("text", list(EMPTY_TEXTS.values()), ids=list(EMPTY_TEXTS))
+@pytest.mark.parametrize("file", YAML_FILES)
+def test_rule_0_an_empty_file_is_one_error_on_that_file(root, file, text):
+    (root / NAME / file).write_text(text, encoding="utf-8")
+    errors = errors_of(root)
+    assert [(e.file, e.key, e.rule) for e in errors] == [(file, "", "0")], errors
+    assert errors[0].message == "the file is empty: the pack does not load"
+
+
+@pytest.mark.parametrize("file", YAML_FILES)
+def test_rule_0_an_empty_file_gives_the_same_error_from_texts(file):
+    files = {key: (PACKS / NAME / f).read_text(encoding="utf-8") for key, f in TEXT_FILES.items()}
+    files[next(k for k, f in TEXT_FILES.items() if f == file)] = "# nothing here\n---\n"
+    loaded = load_pack_texts(files, NAME)
+    assert loaded.pack is None and [(e.file, e.key, e.rule) for e in loaded.errors] == [(file, "", "0")]
+
+
+def test_rule_0_every_empty_file_is_named_once(root):
+    for file in YAML_FILES:
+        (root / NAME / file).write_text("~\n", encoding="utf-8")
+    empty = [e.file for e in errors_of(root) if e.rule == "0" and e.key == ""]
+    assert sorted(empty) == sorted(YAML_FILES)
+
+
+@pytest.mark.parametrize("file", YAML_FILES)
+def test_rule_0_a_file_that_is_not_empty_is_not_called_empty(root, file):
+    (root / NAME / file).write_text("0\n", encoding="utf-8")     # a document, though a wrong one
+    assert not any(e.key == "" for e in errors_of(root))

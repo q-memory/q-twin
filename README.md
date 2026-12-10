@@ -54,9 +54,40 @@ image, set them when you build:
 QTWIN_GIT_COMMIT=$(git rev-parse --short HEAD) QTWIN_VERSION=0.0.1 docker compose --env-file .env up -d --build
 ```
 
-The build stops when `QTWIN_VERSION` is not the package's own version. The image runs as a user without root
-rights. The worker service (`engine-worker`, the same image with another command) is a commented placeholder in
-`compose.yaml` until the worker exists.
+The build stops when `QTWIN_VERSION` is not the package's own version. `make image` builds the image
+`q-twin-engine:<version>` from the working tree with both values taken from git: the commit (marked `-dirty` when
+the working tree has changes) and, at a release tag `v<version>`, the tag's version, elsewhere the package's own.
+Compose then runs that image when `QTWIN_VERSION` names the same version and `--build` is left out:
+`make image && QTWIN_VERSION=0.0.1 docker compose --env-file .env up -d`.
+
+The image installs its Python dependencies only from `constraints/engine.txt`, a lock with the hash of every file
+(`pip install --require-hashes`), and builds the engine with nothing fetched. `make lock` writes the lock with `uv`
+from `pyproject.toml` (the `engine` and `sentry` extras) and `constraints/build.in` (the build backend), for
+Python 3.12 on Linux; it keeps the pins that still fit, and `make lock LOCK_FLAGS=--upgrade` takes the newest
+versions. CI audits the lock with `pip-audit`. The base image is pinned by digest in the `Dockerfile`, with the
+two commands that move it. The image holds the error-report library, so `SENTRY_DSN` alone switches reports on,
+and no calibration plug-in. The image runs as a user without root rights (uid 10001). The worker service, `engine-worker`, is the same image with the command `python -m engine.worker`; it runs
+the queued jobs, answers no request and is given no service token. Set its CPU and memory caps with
+`QTWIN_WORKER_CPUS` and `QTWIN_WORKER_MEMORY` (below).
+
+### Operator commands: the example projects
+
+The example projects are packs in a folder, loaded into the reserved workspace `_examples` and run like any other
+job. `engine-api` mounts the folder named by `QTWIN_EXAMPLES_DIR` read-only at `/examples`; its default is this
+repository's made-up packs (`fixtures/engine/examples`). On a server, set it to the server's own folder of example
+packs, one sub-folder per pack. Then, in this order:
+
+```sh
+docker compose --env-file .env exec engine-api python -m engine.examples load /examples
+docker compose --env-file .env exec engine-api python -m engine.examples run
+```
+
+1. `load` validates each pack and stores it as a new version of its example project when its files changed; a pack
+   with errors is listed and refused, the others are still loaded.
+2. `run` queues every study the newest version is ready for, at each corner, and prints one line per job.
+3. `engine-worker` runs those jobs and indexes each run when it ends; the examples then show their results.
+
+Run `load` again after changing a pack, then `run`.
 
 ### Without Docker
 
@@ -68,14 +99,48 @@ make db               # a throwaway PostgreSQL for the tests, on 127.0.0.1:5433
 make check            # lint, import rules, no-data check, tests
 cp .env.example .env  # then point QTWIN_ENGINE_DATABASE_URL at a PostgreSQL you run
 make migrate && make dev
+make worker           # in a second terminal: runs the queued jobs; Ctrl-C stops it cleanly
 ```
 
 `make dev` serves on `http://127.0.0.1:8001`, with the API documentation at `/docs` in development.
 
 ## Running a study from the command line
 
-> **Not yet.** The physics and the studies arrive in the next phase of work, with small made-up example packs.
-> This section will then say how to run a study on one of them without the service.
+A study runs without the service: it reads one pack folder (the six pack files) and writes a run folder on disk.
+Built so far: S-1, drive envelope and loss, and S-8, the comparison of several packs' runs. S-6 is listed and
+answers that it is not available yet. The studies that calibrate a chip follow. `tests/packs/` holds made-up
+packs only; `demo-mesh-6` is a 6-mode example.
+
+After `make install`:
+
+```sh
+.venv/bin/python -m studies.s1_drive --pack-dir tests/packs/demo-mesh-6 --results-root /tmp/qtwin-results --corner all
+```
+
+Each run is written to `<results-root>/s1/<run id>/` with `report.md`, `results.h5`, `results.csv` and
+`fig_loss.svg`, and the command prints the folder. `--corner` is `nominal`, `weak`, `best` or `all` (one run of
+the three corners, its figures named per corner, as `fig_loss_weak.svg`; S-7 and S-8 refuse it). `--pdk` names an adapter; without it `QTWIN_PDK`, then the pack's `pdk.yaml`, decide. The one adapter built
+in is `generic_specs`, which takes every value from the pack. Every study accepts `--seeds` and `--workers`; S-1 is
+deterministic and ignores them. A study scores the gates of the pack's `gates.yaml` whose `study` names it.
+
+S-8 compares the latest finished runs of two or more packs at one corner, each against its own gates. Give each
+pack's runs folder with `--runs-root`, one per pack in the same order, or none to look under `--results-root`:
+
+```sh
+.venv/bin/python -m studies.s8_compare --pack-dir tests/packs/demo-mesh-6 --pack-dir tests/packs/demo-mesh-16 \
+  --results-root /tmp/qtwin-results
+```
+
+A study that cannot run ends without a traceback, with the reason on standard error:
+
+| Exit code | Meaning |
+|---|---|
+| 0 | every run was written |
+| 2 | the command line was refused |
+| 3 | the adapter cannot run here (a plug-in that is not installed) |
+| 4 | the pack does not load; each load error is listed with its file, line and rule |
+| 5 | the pack has no value for a key the study needs |
+| 6 | the study is not available yet |
 
 ## Settings
 
@@ -91,8 +156,8 @@ starts. In production (`QTWIN_ENV=production`) it refuses to start with the valu
 | `QTWIN_DATA` | `data` in development | The data folder: job packs and results. In production it must be set and must exist. In the image it is `/data`, a volume |
 | `QTWIN_SOURCES_FILE` | empty | The registry file of data sources, kept outside the repository. Empty: no sources |
 | `QTWIN_HOST_MODE` | `public` | `public` or `private`. A public host refuses restricted sources |
-| `QTWIN_WORKER_SLOTS` | `1` | Runs at once |
-| `QTWIN_WORKER_CORES` | `1` | Cores per run |
+| `QTWIN_WORKER_SLOTS` | `1` | Runs at once: the worker's slots, one job each |
+| `QTWIN_WORKER_CORES` | `1` | Cores per run: a study is started with `--workers` set to it |
 | `QTWIN_WORKER_HEARTBEAT_S` | `10` | Seconds between a worker's heartbeats |
 | `QTWIN_WORKER_LOST_S` | `60` | Seconds without a heartbeat after which a worker counts as lost; at least twice the heartbeat. `GET /v1/health` counts only the workers heard from within it |
 | `QTWIN_GIT_COMMIT` | `unknown` | The commit the code was built from, reported by `GET /v1/health`. The image takes it as a build argument |
@@ -105,8 +170,10 @@ For the compose file only:
 |---|---|
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | The database service's user, password and database. Letters and digits only in the password: it is written into a URL as it is |
 | `QTWIN_VERSION` | Build argument: the version recorded in the image, checked against the package's own |
+| `QTWIN_WORKER_CPUS`, `QTWIN_WORKER_MEMORY` | The CPU and memory caps of the `engine-worker` container (default `1` and `2g`). Set the CPUs to slots × cores, and leave the rest of the machine to web and PostgreSQL |
+| `QTWIN_EXAMPLES_DIR` | The folder of example packs, mounted read-only at `/examples` in `engine-api` (default `./fixtures/engine/examples`, the made-up packs of this repository) |
 
-The CPU and memory caps of the worker container belong in the compose file, not in these settings.
+The CPU and memory caps of the worker container belong in the compose file, not in the engine's settings.
 
 ### Changing the token
 
@@ -122,6 +189,7 @@ Both tokens are accepted at once, so the token can be changed without downtime:
 |---|---|
 | `make install` | Create `.venv` and install the engine with its development tools |
 | `make dev` | Run the engine on `http://127.0.0.1:8001` with the settings of `.env` |
+| `make worker` | Run the worker with the settings of `.env`: it runs the queued jobs until Ctrl-C |
 | `make migrate` | Bring the engine's database to the latest migration |
 | `make db` | Start a throwaway PostgreSQL for the tests on `127.0.0.1:5433` |
 | `make db-stop` | Stop it; the container is removed |
@@ -130,6 +198,8 @@ Both tokens are accepted at once, so the token can be changed without downtime:
 | `make imports` | The import rules of `pyproject.toml`: the physics and the studies never import the service |
 | `make nodata` | The no-data check: no server address, e-mail address, database host or internal name in a tracked file |
 | `make check` | All four: lint, import rules, no-data check, tests |
+| `make lock` | Write `constraints/engine.txt`, the image's dependencies with their hashes (`uv`, reads PyPI) |
+| `make image` | Build the image `q-twin-engine:<version>` from the working tree, with the commit and the version from git |
 
 ## What is not included
 

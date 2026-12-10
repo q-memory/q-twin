@@ -24,7 +24,8 @@ set of:
 none is set, :func:`resolve` raises :class:`AdapterNotChosen`, a ``ValueError``
 the pack loader reports as a load error.
 
-Pack values still win over PDK values; the report prints both.
+Pack values still win over PDK values; the report prints both. What a study needs
+to know about an adapter is a capability it declares (:func:`supplies`), never its name.
 """
 
 from __future__ import annotations
@@ -34,7 +35,7 @@ import os
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
 
-from .base import AdapterUnavailable, PdkAdapter, PdkValue
+from .base import AdapterUnavailable, PdkAdapter, PdkValue, supplies
 from .generic_specs import GenericSpecs
 
 ENTRY_POINT_GROUP = "qtwin.pdk"
@@ -63,6 +64,7 @@ __all__ = [
     "adapters",
     "get_adapter",
     "resolve",
+    "supplies",
 ]
 
 

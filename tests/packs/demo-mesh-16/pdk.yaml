@@ -1,0 +1,4 @@
+adapter: generic_specs
+pin: null
+map: {splitter: mmi2x2, straight: strip, bend: euler, heater: ht_standard, facet: ec_te}
+run_pdk: pack

@@ -14,6 +14,7 @@ NAME = "generic_specs"
 class GenericSpecs:
     name = NAME
     version = "pack values only"
+    capabilities: frozenset[str] = frozenset()
 
     def element(self, kind: str, **geom: Any) -> None:
         return None

@@ -30,6 +30,9 @@ services:
       SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-}
     volumes:
       - engine-data:/data
+      # The example packs, read-only, for the operator: python -m engine.examples load /examples (README).
+      # The default is this repository's made-up packs; on a server, point QTWIN_EXAMPLES_DIR at its own folder.
+      - ${QTWIN_EXAMPLES_DIR:-./fixtures/engine/examples}:/examples:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -42,15 +45,32 @@ services:
       start_period: 20s
     restart: unless-stopped
 
-  # engine-worker: the same image with the worker's command. It arrives with the worker (task J-04):
-  #
-  # engine-worker:
-  #   image: q-twin-engine:${QTWIN_VERSION:-local}
-  #   command: ["python", "-m", "engine.worker"]
-  #   environment: as engine-api, plus QTWIN_WORKER_SLOTS and QTWIN_WORKER_CORES
-  #   volumes: [engine-data:/data]
-  #   depends_on: engine-api, healthy (it has migrated the database)
-  #   cpus and mem_limit: one cap on the whole container, from variables
+  # engine-worker: the same image with the worker's command. It answers no request, so it gets no token.
+  engine-worker:
+    image: q-twin-engine:${QTWIN_VERSION:-local}
+    command: ["python", "-m", "engine.worker"]
+    environment:
+      QTWIN_ENV: ${QTWIN_ENV:-development}
+      QTWIN_ENGINE_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:?}:${POSTGRES_PASSWORD:?}@postgres:5432/${POSTGRES_DB:?}
+      QTWIN_HOST_MODE: ${QTWIN_HOST_MODE:-public}
+      QTWIN_WORKER_SLOTS: ${QTWIN_WORKER_SLOTS:-1}
+      QTWIN_WORKER_CORES: ${QTWIN_WORKER_CORES:-1}
+      QTWIN_WORKER_HEARTBEAT_S: ${QTWIN_WORKER_HEARTBEAT_S:-10}
+      QTWIN_WORKER_LOST_S: ${QTWIN_WORKER_LOST_S:-60}
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-}
+    volumes:
+      - engine-data:/data
+    depends_on:
+      # engine-api has brought the database to the latest migration once it is healthy.
+      engine-api:
+        condition: service_healthy
+    # One cap on the whole container (B§4.1): CPUs at slots x cores, and memory to match.
+    cpus: ${QTWIN_WORKER_CPUS:-1}
+    mem_limit: ${QTWIN_WORKER_MEMORY:-2g}
+    # On SIGTERM the worker stops its running studies (their jobs end as worker_lost) and removes its rows.
+    stop_grace_period: 30s
+    restart: unless-stopped
 
   postgres:
     image: postgres:16

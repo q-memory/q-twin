@@ -9,29 +9,37 @@ A pack is a directory ``<root>/<name>/`` with six files::
     gates.yaml    the design's acceptance gates
     README.md     front matter with version and date
 
-What this module does: read the six files with ``yaml.safe_load`` only, enforce the
+What this module does: read the six files with the safe YAML loader only, enforce the
 load rules below, resolve variants, and return plain data for the service and the
 studies. It does not apply corner overrides to draws, seed virtual chips or merge
-adapter values; the studies do that.
+adapter values; the studies do that. A pack sent as six texts (:func:`load_pack_texts`) is
+written to a folder and loaded the same way. Hostile input gives load errors, never another
+exception.
 
 Load rules. Every :class:`LoadError` and :class:`LoadWarning` carries one of these numbers:
 
-0. Every file is present and is valid YAML; the pack directory exists.
+0. Every file is present, is UTF-8 text and is YAML the safe loader can build; the pack
+   directory exists. A YAML file is not empty: blank, only comments or ``---``, or a document
+   that is only ``null`` or ``~`` is one error on that file, with key ``""``. An alias may not refer to a node that contains it, and a file may not
+   stand for more than :data:`MAX_NODES` values, or more than :data:`MAX_EXPANDED_CHARS` characters of key paths
+   and values, with each alias counted where it is used.
 1. Every profile and bench leaf has ``value``, ``status`` and ``source``; the status is
    one of the evidence statuses (optionally ``+ inference``); ``spread_pct`` and
-   ``spread`` are numbers ≥ 0; a ``bench.yaml`` ``inherit`` block names another pack
-   that loads and a list of sections.
+   ``spread`` are numbers ≥ 0; ``corners`` is a mapping; a ``bench.yaml`` ``inherit`` block
+   names, by its folder name, another pack beside this one that loads, and a list of section
+   names.
 2. A ``measured`` leaf has ``measured_on`` and ``measurement``.
-3. ``README.md`` front matter has ``version`` and ``date``.
-4. ``design.yaml``: ``modes`` is an integer ≥ 2 and ``mesh.family`` is a known family.
+3. ``README.md`` front matter is a YAML mapping with ``version`` and ``date``.
+4. ``design.yaml`` is a mapping: ``modes`` is an integer ≥ 2 and ``mesh`` a mapping whose
+   ``family`` is a known family.
 5. ``pdk.yaml``: ``adapter`` is one the adapter registry lists
    (:func:`qmemory_sim.pdk.adapter_names`); ``run_pdk``, if set, is ``pack`` or one of them.
-6. ``design.yaml``: every facet port has a known role; an encoder needs a ``laser`` port
-   and a ``feeds_ports`` range that does not overlap the photon ports; the calibration
-   method is one :func:`qmemory_sim.calibration.choose` accepts. A known method that
-   cannot run here is a **warning**, not an error: the pack keeps the requested name and
-   a run uses ideal calibration.
-7. Every gate has ``id`` and ``threshold``.
+6. ``design.yaml``: ``io`` and ``calibration`` are mappings; every facet port has a known role;
+   an encoder needs a ``laser`` port and a ``feeds_ports`` range that does not overlap the
+   photon ports; the calibration method is one :func:`qmemory_sim.calibration.choose` accepts.
+   A known method that cannot run here is a **warning**, not an error: the pack keeps the
+   requested name and a run uses ideal calibration.
+7. ``gates`` is a list, and every gate has ``id`` and ``threshold``.
 8. A variant names its ``base``.
 
 Variants live in ``<root>/variants/<name>/variant.yaml``::
@@ -47,7 +55,8 @@ from __future__ import annotations
 
 import copy
 import re
-from collections.abc import Iterator
+import tempfile
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -225,57 +234,167 @@ class Pack:
 
 # --------------------------------------------------------------------------- yaml helpers
 
+#: A text that stands for more values than this once its aliases are expanded is refused (rule 0):
+#: a few hundred bytes of nested aliases can otherwise stand for millions of values.
+MAX_NODES = 100_000
+#: A text whose key paths and values come to more characters than this, each counted every time it is reached (an
+#: alias where it is used, a key once for every value below it), is refused too (rule 0): a long key above many
+#: values, or a long value behind many aliases, otherwise makes the line index and the error list grow to gigabytes
+#: from a text under 256 kB (W-06). The made-up packs come to a few thousand.
+MAX_EXPANDED_CHARS = 4 * 1024 * 1024
+#: A folder name: what ``inherit.pack`` and :func:`load_pack_texts`'s ``name`` may be.
+_SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
-def _line_index(text: str) -> dict[str, int]:
-    """Dotted key path -> 1-based line number, from the YAML node tree."""
+
+class _Unreadable(Exception):
+    """A text the YAML library cannot build into data; ``line`` is 1-based where known."""
+
+    def __init__(self, message: str, line: int | None = None):
+        super().__init__(message)
+        self.message = message
+        self.line = line
+
+
+def _mark_line(exc: Exception) -> int | None:
+    mark = getattr(exc, "problem_mark", None) or getattr(exc, "context_mark", None)
+    return mark.line + 1 if mark else None
+
+
+def _index_nodes(root: yaml.Node | None) -> dict[str, int]:
+    """Dotted key path -> 1-based line number, from the YAML node tree.
+
+    Raises :class:`_Unreadable` for an alias that refers to a node containing it (the data would
+    be a cycle), and for a tree of more than :data:`MAX_NODES` values or :data:`MAX_EXPANDED_CHARS`
+    characters of key paths and values once aliases are expanded.
+    """
     index: dict[str, int] = {}
+    seen = 0
+    chars = 0
+    on_path: set[int] = set()
 
     def walk(node: yaml.Node, prefix: str) -> None:
+        nonlocal seen, chars
+        seen += 1
+        if seen > MAX_NODES:
+            raise _Unreadable(f"YAML error: more than {MAX_NODES} values, an alias counted each time it is used")
+        chars += len(prefix) + (len(node.value) if isinstance(node, yaml.ScalarNode) else 0)
+        if chars > MAX_EXPANDED_CHARS:
+            raise _Unreadable(f"YAML error: more than {MAX_EXPANDED_CHARS} characters of keys and values, "
+                              "a key counted for each value below it and an alias each time it is used")
+        if id(node) in on_path:
+            raise _Unreadable("YAML error: an alias refers to a node that contains it", node.start_mark.line + 1)
+        if not isinstance(node, (yaml.MappingNode, yaml.SequenceNode)):
+            return
+        on_path.add(id(node))
         if isinstance(node, yaml.MappingNode):
             for k, v in node.value:
-                path = f"{prefix}.{k.value}" if prefix else str(k.value)
+                key = k.value if isinstance(k, yaml.ScalarNode) else "?"
+                path = f"{prefix}.{key}" if prefix else str(key)
                 index[path] = k.start_mark.line + 1
                 walk(v, path)
-        elif isinstance(node, yaml.SequenceNode):
+        else:
             for i, v in enumerate(node.value):
                 path = f"{prefix}[{i}]"
                 index[path] = v.start_mark.line + 1
                 walk(v, path)
+        on_path.discard(id(node))
 
-    root = yaml.compose(text)
     if root is not None:
         walk(root, "")
     return index
 
 
-def _read_yaml(path: Path, errors: list[LoadError]) -> tuple[Any, dict[str, int]]:
+def _parse(text: str) -> tuple[Any, dict[str, int]]:
+    """``yaml.safe_load`` and the line index in one pass. Raises :class:`_Unreadable`.
+
+    Whatever the library raises on a user's text is a load error, not a crash: besides its own
+    errors it lets Python's through (a date that does not exist, ``!!int abc``, nesting too deep).
+    """
     try:
-        text = path.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        errors.append(LoadError(path.name, None, path.name, "0", "file is missing from the pack"))
-        return None, {}
-    try:
-        return yaml.safe_load(text), _line_index(text)
+        loader = yaml.SafeLoader(text)
     except yaml.YAMLError as exc:
-        mark = getattr(exc, "problem_mark", None)
-        errors.append(LoadError(path.name, mark.line + 1 if mark else None, path.name, "0", f"YAML error: {exc}"))
+        raise _Unreadable(f"YAML error: {exc}", _mark_line(exc)) from None
+    try:
+        root = loader.get_single_node()
+        index = _index_nodes(root)
+        return (None if root is None else loader.construct_document(root)), index
+    except _Unreadable:
+        raise
+    except yaml.YAMLError as exc:
+        raise _Unreadable(f"YAML error: {exc}", _mark_line(exc)) from None
+    except RecursionError:
+        raise _Unreadable("YAML error: nested too deeply") from None
+    except (ValueError, TypeError, AttributeError, KeyError, IndexError, OverflowError) as exc:
+        # The library builds values with Python's own types, which raise their own errors.
+        raise _Unreadable(f"YAML error: a value cannot be read ({type(exc).__name__}: {exc})") from None
+    finally:
+        loader.dispose()
+
+
+def _read_text(path: Path, file: str, errors: list[LoadError]) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        errors.append(LoadError(file, None, file, "0", "file is missing from the pack"))
+    except UnicodeDecodeError as exc:
+        errors.append(LoadError(file, None, file, "0", f"is not UTF-8 text (byte {exc.start})"))
+    except OSError:
+        errors.append(LoadError(file, None, file, "0", "file cannot be read"))
+    return None
+
+
+def _read_yaml(path: Path, errors: list[LoadError]) -> tuple[Any, dict[str, int]]:
+    text = _read_text(path, path.name, errors)
+    if text is None:
         return None, {}
+    try:
+        return _parse(text)
+    except _Unreadable as exc:
+        errors.append(LoadError(path.name, exc.line, path.name, "0", exc.message))
+        return None, {}
+
+
+#: The rule 0 message for a pack YAML file that holds nothing.
+EMPTY_FILE = "the file is empty: the pack does not load"
+
+
+def _read_pack_yaml(path: Path, errors: list[LoadError]) -> tuple[Any, dict[str, int]]:
+    """:func:`_read_yaml` for one of the pack's five YAML files, which may not be empty (rule 0).
+
+    The safe loader reads a file with nothing in it as ``None``, and the later rules skip ``None``,
+    so without this a pack with no modes or no adapter would load.
+    """
+    before = len(errors)
+    data, lines = _read_yaml(path, errors)
+    if data is None and len(errors) == before:
+        errors.append(LoadError(path.name, None, "", "0", EMPTY_FILE))
+    return data, lines
 
 
 _FRONT_MATTER = re.compile(r"^---\s*\n(.*?)\n---\s*\n", re.DOTALL)
 
 
 def _read_front_matter(path: Path, errors: list[LoadError]) -> dict[str, Any]:
-    try:
-        text = path.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        errors.append(LoadError("README.md", None, "README.md", "0", "file is missing from the pack"))
+    f = "README.md"
+    text = _read_text(path, f, errors)
+    if text is None:
         return {}
     m = _FRONT_MATTER.match(text)
-    meta = (yaml.safe_load(m.group(1)) if m else None) or {}
+    meta: Any = None
+    if m:
+        try:
+            meta, _ = _parse(m.group(1))
+        except _Unreadable as exc:
+            # The front matter starts on line 2, after the opening ``---``.
+            errors.append(LoadError(f, exc.line + 1 if exc.line else 1, f, "3", f"front matter: {exc.message}"))
+            return {}
+        if meta is not None and not isinstance(meta, dict):
+            errors.append(LoadError(f, 2, f, "3", "front matter must be a mapping with `version` and `date`"))
+            return {}
+    meta = meta or {}
     for key in ("version", "date"):
         if not meta.get(key):
-            errors.append(LoadError("README.md", 1, key, "3", f"front matter has no `{key}`"))
+            errors.append(LoadError(f, 1, key, "3", f"front matter has no `{key}`"))
     return meta
 
 
@@ -337,6 +456,9 @@ def _parse_leaves(tree: Any, fname: str, lines: dict[str, int], errors: list[Loa
         if bad:
             errors.append(LoadError(fname, line, path, "1", f"`{bad[0]}` must be a number ≥ 0"))
             continue
+        if node.get("corners") is not None and not isinstance(node["corners"], dict):
+            errors.append(LoadError(fname, line, path, "1", "`corners` must map a corner name to a value"))
+            continue
         leaves.append(
             Leaf(
                 section=section,
@@ -368,14 +490,20 @@ def _check_design(design: Any, lines: dict[str, int], errors: list[LoadError], w
         return
     if not isinstance(design.get("modes"), int) or design["modes"] < 2:
         errors.append(LoadError(f, lines.get("modes"), "modes", "4", "must be an integer ≥ 2"))
-    family = (design.get("mesh") or {}).get("family")
-    if family not in MESH_FAMILIES:
+    mesh = design.get("mesh")
+    if mesh is not None and not isinstance(mesh, dict):
+        errors.append(LoadError(f, lines.get("mesh"), "mesh", "4", "must be a mapping with `family`"))
+    elif (mesh or {}).get("family") not in MESH_FAMILIES:
         errors.append(LoadError(f, lines.get("mesh.family") or lines.get("mesh"), "mesh.family", "4", f"must be one of {', '.join(MESH_FAMILIES)}"))
 
-    io = design.get("io") or {}
+    io = design.get("io")
+    io_is_mapping = io is None or isinstance(io, dict)
+    if not io_is_mapping:
+        errors.append(LoadError(f, lines.get("io"), "io", "6", "must be a mapping with `ports_in` and `ports_out`"))
+    io = io if isinstance(io, dict) else {}
     roles_seen: set[str] = set()
     photon_ranges: list[tuple[int, int]] = []
-    for side in ("ports_in", "ports_out"):
+    for side in ("ports_in", "ports_out") if io_is_mapping else ():
         ports = io.get(side)
         if not isinstance(ports, list) or not ports:
             errors.append(LoadError(f, lines.get(f"io.{side}") or lines.get("io"), f"io.{side}", "6", "must list ports with a role each"))
@@ -391,7 +519,7 @@ def _check_design(design: Any, lines: dict[str, int], errors: list[LoadError], w
 
     encoder = design.get("encoder")
     if encoder:
-        if "laser" not in roles_seen:
+        if io_is_mapping and "laser" not in roles_seen:  # a broken `io` is its own error
             errors.append(LoadError(f, lines.get("encoder"), "encoder", "6", "pack has an encoder block but no `laser` facet port feeds it"))
         feeds = encoder.get("feeds_ports") if isinstance(encoder, dict) else None
         if not _is_range(feeds):
@@ -402,7 +530,11 @@ def _check_design(design: Any, lines: dict[str, int], errors: list[LoadError], w
                     errors.append(LoadError(f, lines.get("encoder.feeds_ports"), "encoder.feeds_ports", "6",
                                             f"mesh ports {feeds[0]}–{feeds[1]} overlap photon port mesh_ports {lo}–{hi}"))
 
-    method = (design.get("calibration") or {}).get("method")
+    cal = design.get("calibration")
+    if cal is not None and not isinstance(cal, dict):
+        errors.append(LoadError(f, lines.get("calibration"), "calibration", "6", "must be a mapping with `method`"))
+        return
+    method = (cal or {}).get("method")
     mline = lines.get("calibration.method") or lines.get("calibration")
     if not isinstance(method, str) or not method:
         errors.append(LoadError(f, mline, "calibration.method", "6", f"is required and must be one of {', '.join(method_names())}"))
@@ -433,8 +565,14 @@ def _check_pdk(pdk: Any, lines: dict[str, int], errors: list[LoadError]) -> None
 
 def _parse_gates(raw: Any, lines: dict[str, int], errors: list[LoadError]) -> list[Gate]:
     gates: list[Gate] = []
-    items = (raw or {}).get("gates") if isinstance(raw, dict) else raw
-    for i, g in enumerate(items or []):
+    items = raw.get("gates") if isinstance(raw, dict) else raw
+    if items is None:
+        return gates
+    if not isinstance(items, list):
+        errors.append(LoadError("gates.yaml", lines.get("gates") or 1, "gates", "7",
+                                "must be a list of gates, each with `id` and `threshold`"))
+        return gates
+    for i, g in enumerate(items):
         if not isinstance(g, dict) or not g.get("id") or not g.get("threshold"):
             errors.append(LoadError("gates.yaml", lines.get(f"gates[{i}]") or lines.get(f"[{i}]"), f"gates[{i}]", "7", "a gate needs `id` and `threshold`"))
             continue
@@ -475,11 +613,11 @@ def load_pack(root: Path, name: str) -> Pack:
     if not path.is_dir():
         raise PackLoadError(name, [LoadError(name, None, name, "0", "no such pack directory")])
 
-    design, dl = _read_yaml(path / "design.yaml", errors)
-    pdk, pl = _read_yaml(path / "pdk.yaml", errors)
-    profile, fl = _read_yaml(path / "profile.yaml", errors)
-    bench, bl = _read_yaml(path / "bench.yaml", errors)
-    gates_raw, gl = _read_yaml(path / "gates.yaml", errors)
+    design, dl = _read_pack_yaml(path / "design.yaml", errors)
+    pdk, pl = _read_pack_yaml(path / "pdk.yaml", errors)
+    profile, fl = _read_pack_yaml(path / "profile.yaml", errors)
+    bench, bl = _read_pack_yaml(path / "bench.yaml", errors)
+    gates_raw, gl = _read_pack_yaml(path / "gates.yaml", errors)
     meta = _read_front_matter(path / "README.md", errors)
 
     if design is not None:
@@ -504,10 +642,16 @@ def _inherit_bench(root: Path, name: str, inherit: Any, local: list[Leaf], lines
     pack's bench and let local leaves with the same key win (a bench.yaml may
     reference a shared bench file). The inherited leaves keep their own status and source."""
     line = lines.get("inherit")
-    if not isinstance(inherit, dict) or not inherit.get("pack") or not isinstance(inherit.get("sections"), list):
+    sections = inherit.get("sections") if isinstance(inherit, dict) else None
+    if (not isinstance(inherit, dict) or not inherit.get("pack") or not isinstance(sections, list)
+            or not all(isinstance(s, str) for s in sections)):
         errors.append(LoadError("bench.yaml", line, "inherit", "1", "needs `pack` and a list of `sections`"))
         return local
-    other = str(inherit["pack"])
+    other = inherit["pack"]
+    if not isinstance(other, str) or not _SAFE_NAME.fullmatch(other):
+        errors.append(LoadError("bench.yaml", line, "inherit.pack", "1",
+                                "must be the folder name of a pack beside this one"))
+        return local
     if other == name:
         errors.append(LoadError("bench.yaml", line, "inherit.pack", "1", "a pack cannot inherit from itself"))
         return local
@@ -520,7 +664,7 @@ def _inherit_bench(root: Path, name: str, inherit: Any, local: list[Leaf], lines
         errors.append(LoadError("bench.yaml", line, "inherit.pack", "1", f"`{other}` bench does not load: {oerr[0].message}"))
         return local
     have = {(l.section, l.key) for l in local}
-    wanted = set(inherit["sections"])
+    wanted = set(sections)
     added = [l for l in oleaves if l.section in wanted and (l.section, l.key) not in have]
     for l in added:
         l.extra = {**l.extra, "inherited_from": other}
@@ -529,7 +673,7 @@ def _inherit_bench(root: Path, name: str, inherit: Any, local: list[Leaf], lines
 
 def _load_variant(root: Path, name: str, vfile: Path) -> Pack:
     errors: list[LoadError] = []
-    spec, _ = _read_yaml(vfile, errors)
+    spec, vlines = _read_yaml(vfile, errors)
     if errors or not isinstance(spec, dict) or not spec.get("base"):
         errors.append(LoadError("variant.yaml", 1, "base", "8", "a variant needs `base`"))
         raise PackLoadError(name, errors)
@@ -545,7 +689,6 @@ def _load_variant(root: Path, name: str, vfile: Path) -> Pack:
         raise PackLoadError(name, [LoadError("variant.yaml", e.line, e.key, e.rule, e.message) for e in errors], warnings)
     profile = base.profile
     if spec.get("profile"):
-        vlines = _line_index(vfile.read_text(encoding="utf-8"))
         over = _parse_leaves(spec["profile"], "variant.yaml",
                              {k[len("profile."):]: v for k, v in vlines.items() if k.startswith("profile.")}, errors)
         if errors:
@@ -578,12 +721,85 @@ def try_load(root: Path, name: str) -> tuple[Pack | None, list[LoadError]]:
         return None, exc.errors
 
 
+# --------------------------------------------------------------------------- a pack from six texts
+
+#: The six texts of :func:`load_pack_texts`, by key, and the file each one becomes.
+TEXT_FILES: dict[str, str] = {
+    "readme": "README.md",
+    "design": "design.yaml",
+    "pdk": "pdk.yaml",
+    "profile": "profile.yaml",
+    "bench": "bench.yaml",
+    "gates": "gates.yaml",
+}
+#: The largest text :func:`load_pack_texts` takes, in UTF-8 bytes.
+MAX_TEXT_BYTES = 256 * 1024
+
+
 class PackTextsRefused(ValueError):
-    pass
+    """The texts were refused before any was parsed: not the six names, not text, or too large.
+
+    ``details`` is a list of ``{file, path, message}``, one per problem; ``file`` names the file
+    a text would become, or the key as given when it is not one of the six.
+    """
+
+    def __init__(self, details: list[dict[str, str]]):
+        self.details = details
+        super().__init__("; ".join(f"{d['file']}: {d['message']}" if d["file"] else d["message"] for d in details))
 
 
-TEXT_FILES = {}
+@dataclass
+class TextsLoad:
+    """What :func:`load_pack_texts` found: the pack when it loads, else its errors; warnings either way."""
+
+    pack: Pack | None
+    errors: list[LoadError]
+    warnings: list[LoadWarning]
+
+    @property
+    def ok(self) -> bool:
+        return not self.errors
 
 
-def load_pack_texts(files, name="pack"):
-    raise NotImplementedError
+def _refusals(files: Any) -> list[dict[str, str]]:
+    if not isinstance(files, Mapping):
+        return [{"file": "", "path": "", "message": f"must be a mapping of the six texts {', '.join(TEXT_FILES)}"}]
+    out: list[dict[str, str]] = []
+    for key, file in TEXT_FILES.items():
+        if key not in files:
+            out.append({"file": file, "path": "", "message": f"`{key}` is missing; a pack has six texts"})
+        elif not isinstance(files[key], str):
+            out.append({"file": file, "path": "", "message": f"`{key}` must be text"})
+        elif len(files[key].encode("utf-8", "surrogatepass")) > MAX_TEXT_BYTES:
+            out.append({"file": file, "path": "", "message": f"is over {MAX_TEXT_BYTES // 1024} kB"})
+    out += [{"file": str(key), "path": "", "message": f"`{key}` is not one of {', '.join(TEXT_FILES)}"}
+            for key in files if key not in TEXT_FILES]
+    return out
+
+
+def load_pack_texts(files: Mapping[str, str], name: str = "pack") -> TextsLoad:
+    """Load a pack from its six texts, ``{readme, design, pdk, profile, bench, gates}``.
+
+    The texts are checked before any is parsed: exactly the six keys, each a string of at most
+    :data:`MAX_TEXT_BYTES` in UTF-8, else :class:`PackTextsRefused` with every problem. They are
+    then written to ``<temporary folder>/<name>/`` and loaded by :func:`load_pack`, so a pack gives
+    the same errors and warnings from texts as from a folder. A text that is not valid UTF-8 (a lone
+    surrogate) becomes an unreadable file: a rule 0 error. Nothing beside the pack is in the
+    temporary folder, so ``bench.yaml`` cannot inherit from another pack. The folder is removed
+    before this returns; ``pack.path`` names where it was.
+    """
+    if not isinstance(name, str) or not _SAFE_NAME.fullmatch(name):
+        raise ValueError(f"name {name!r} is not a folder name")
+    refused = _refusals(files)
+    if refused:
+        raise PackTextsRefused(refused)
+    with tempfile.TemporaryDirectory(prefix="qtwin-pack-") as tmp:
+        folder = Path(tmp) / name
+        folder.mkdir()
+        for key, file in TEXT_FILES.items():
+            (folder / file).write_bytes(files[key].encode("utf-8", "surrogatepass"))
+        try:
+            pack = load_pack(Path(tmp), name)
+        except PackLoadError as exc:
+            return TextsLoad(None, exc.errors, exc.warnings)
+    return TextsLoad(pack, [], pack.warnings)

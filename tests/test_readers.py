@@ -411,3 +411,20 @@ def test_the_readers_build_no_path_from_the_repository_folder():
     with open(source, encoding="utf-8") as f:
         text = f.read()
     assert "__file__" not in text and "designs" not in text
+
+
+# ---------- J-07: what the run index reads ----------
+
+
+def test_a_run_is_finished_only_with_both_results_h5_and_report_md(storage):
+    assert readers.finished(storage, folder(storage, S2_NOM))
+    assert not readers.finished(storage, folder(storage, S2_RUNNING))       # no report yet
+    assert not readers.finished(storage, folder(storage, S3_FAIL))          # no results.h5
+    assert not readers.finished(storage, folder(storage, S1_STATED))        # done by its attribute, but no report
+
+
+def test_a_run_s_bytes_are_every_file_of_its_folder(storage):
+    run_dir = folder(storage, S2_NOM)
+    assert readers.run_bytes(storage, run_dir) == sum(p.stat().st_size for p in run_dir.iterdir())
+    with pytest.raises(UnsafePath):
+        readers.run_bytes(storage, storage.results_dir(WORKSPACE, PROJECT, "s2"))

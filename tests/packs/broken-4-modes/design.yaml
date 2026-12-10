@@ -1,0 +1,18 @@
+# Broken on purpose: rule 4, `modes` is below 2.
+# Made-up test pack: 4-mode Clements mesh
+modes: 1
+mesh:
+  family: clements
+cell:
+  splitter: mmi2x2
+  theta: {kind: thermal, variant: standard}
+  phi: {kind: thermal, variant: standard}
+io:
+  ports_in:
+    - {role: photon, n: 2, mesh_ports: [0, 1]}
+    - {role: laser, n: 1}
+  ports_out:
+    - {role: photon, n: 4}
+encoder:
+  feeds_ports: [2, 3]
+calibration: {method: ideal}

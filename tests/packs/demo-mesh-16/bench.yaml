@@ -1,0 +1,22 @@
+# Made-up example bench.
+source:
+  pair_sources: {label: "Photon-pair source", value: "one SPDC source, 80 MHz", status: target, source: "made-up example"}
+  into_fibre_pct: {label: "Source into fibre", value: 55, unit: "%", status: target + inference, source: "made-up example"}
+  pair_rate_hz: {label: "Pair rate at the chip", value: 5.0e+4, unit: "pairs/s", status: target, source: "made-up example"}
+  indist_zero_delay: {label: "Photon indistinguishability I0", value: 0.96, status: target + inference, source: "made-up example"}
+  coherence_length_mm: {label: "Coherence length", value: 0.3, unit: mm, status: target, source: "made-up example"}
+detectors:
+  snspd: {label: "Detectors", value: "16 SNSPD ≥ 85 %", status: literature, source: "made-up example"}
+  snspd_efficiency_pct: {label: "SNSPD efficiency", value: 85, unit: "%", status: literature, source: "made-up example"}
+  snspd_dark_hz: {label: "SNSPD dark counts", value: 100, unit: Hz, status: target, source: "made-up example"}
+  snspd_window_ns: {label: "SNSPD coincidence window", value: 0.5, unit: ns, status: target, source: "made-up example"}
+  apd_efficiency_pct: {label: "APD efficiency", value: 65, unit: "%", status: target, source: "made-up example"}
+  apd_dark_hz: {label: "APD dark counts", value: 300, unit: Hz, status: target, source: "made-up example"}
+  apd_window_ns: {label: "APD coincidence window", value: 1.0, unit: ns, status: target, source: "made-up example"}
+driver:
+  i_max_mA: {label: "Driver current, per channel", value: 25, unit: mA, status: target, source: "made-up example"}
+  v_max_V: {label: "Driver voltage, per channel", value: 12, unit: V, status: target, source: "made-up example"}
+  dac_bits: {label: "Driver DAC", value: 16, unit: bits, status: target, source: "made-up example"}
+photon_budget:
+  signal_source_to_click_pct: {label: "Signal photon, source to click", value: 12.0, unit: "%", status: calculated, source: "made-up example"}
+  herald_source_to_click_pct: {label: "Herald photon, source to click", value: 48, unit: "%", status: calculated, source: "made-up example"}

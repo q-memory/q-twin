@@ -145,6 +145,17 @@ def read_progress(storage: Storage, run_dir: Path) -> str | None:
     return None if progress is None else str(progress)
 
 
+def finished(storage: Storage, run_dir: Path) -> bool:
+    """Whether the study finished writing the run: both `results.h5` and `report.md` are there (J-05, J-07)."""
+    return {"results.h5", "report.md"} <= set(_files(storage, run_dir))
+
+
+def run_bytes(storage: Storage, run_dir: Path) -> int:
+    """The run folder's total size: every regular file in it and below it, links not counted (`run.bytes`)."""
+    storage.run_parts(run_dir)
+    return storage.tree_bytes(run_dir)
+
+
 def list_files(storage: Storage, run_dir: Path) -> list[dict[str, Any]]:
     """The run's files of the contract's pattern, as `{name, bytes, type}`, by name. A link is never listed."""
     return [{"name": name, "bytes": size, "type": content_type(name)}
@@ -158,6 +169,17 @@ def open_file(storage: Storage, run_dir: Path, name: str) -> BinaryIO:
         return storage.open_file(path)
     except FileNotFoundError:
         raise not_found() from None
+
+
+def open_report(storage: Storage, run_dir: Path) -> BinaryIO | None:
+    """The run's `report.md` for streaming (U-02, the archive), or None when it has none. A link is never
+    followed: one listed as a link is left out, and one planted after listing is `UnsafePath`."""
+    if "report.md" not in _files(storage, run_dir):
+        return None
+    try:
+        return storage.open_file(run_dir / "report.md")
+    except FileNotFoundError:
+        return None
 
 
 def content_type(name: str) -> str:

@@ -1,0 +1,4 @@
+# Broken on purpose: rule 0, the YAML does not parse (an unclosed list).
+# Made-up test bench.
+detectors: [unclosed
+  efficiency_pct: {value: 80, unit: "%", status: target, source: "made-up test"}

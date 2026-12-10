@@ -1,14 +1,21 @@
-# Engine internal API v1, as web uses it. DRAFT, written by web from md/BACKEND.md 2.3 §3 (FRONTEND.md §2.1).
-# 1.1 (E-09): every answer web reads has a real schema; the field-by-field map of screens to calls is md/API_MAP.md.
-# Until the backend publishes its own contract file, this draft is the contract: FakeEngineClient's
-# fixtures are checked against it (E-05). It is replaced by the backend's file in H-02 (pins.toml).
+# Engine internal API v1, as the engine answers it today. Published by the engine repository (W-01); it replaces
+# web's draft 1.1.0-draft. contract/CHANGES.md says what differs from that draft, call by call.
+# DRAFT of 1.1.0: a few words wait for open decisions and are marked "placeholder"; CHANGES.md lists them.
+# From 1.1.0 on, a new field or call is a MINOR version, a change web must follow is a MAJOR one.
+# Each call's operationId is the name of web's client method for it.
 openapi: 3.1.0
 info:
   title: q-twin engine API
-  version: 1.1.0-draft
+  version: 1.1.0
   description: >
-    Internal only: not routed by Caddy. Every request carries the service token. Every call that touches
-    workflow data takes a tenant (the web workspace id); an id that exists under another tenant answers 404.
+    Internal only: not routed to the internet. Every request carries the service token; without it, or with a
+    wrong one, every call answers 401. Every call that touches workflow data takes a tenant (the web workspace id,
+    a UUID, or the reserved `_examples`); any other tenant value is a 400. An id that exists under another tenant
+    answers 404 with the same body as one that never existed. `_examples` holds the made-up example projects and is
+    read-only: every write call under it (the two deletes included) answers 400 `bad_request` and changes nothing.
+    Every answer that is not 2xx has the Error shape. A request body or parameter of the wrong type or shape is a
+    400 whose `details` name it (`file` is `request`, `path` the field). Every call that reads the engine's
+    database answers 503 `unavailable` while the database does not answer; the registry and validate read none.
 servers:
   - url: http://engine-api:8000
 security:
@@ -17,48 +24,77 @@ security:
 paths:
   /v1/health:
     get:
-      summary: Engine health
+      operationId: health
+      summary: Engine health; 503 when the database does not answer or has no engine tables
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Health" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /v1/workers:
     get:
-      summary: Workers, for the operator's status
+      operationId: workers
+      summary: >
+        Workers, by id, for the operator's status only: a busy worker shows its job id, so this is never shown to a
+        workspace. A worker that stopped answering is still listed with its last state (health counts only the
+        live ones)
       responses:
         "200":
           description: OK
           content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Worker" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /v1/registry:
     get:
-      summary: Studies, adapters, keys and calibration methods (builder autocomplete, study list)
+      operationId: registry
+      summary: Studies, adapters, keys and calibration methods (builder autocomplete, study list); no tenant
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Registry" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
 
   /v1/projects:
     get:
-      summary: The tenant's projects
+      operationId: list_projects
+      summary: The tenant's projects, newest first by `updated`
       parameters: [{ $ref: "#/components/parameters/tenant" }]
       responses:
         "200":
           description: OK
           content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/ProjectSummary" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/Unavailable" }
     post:
-      summary: Create a project; from an example or an import, version 1 is saved when it validates
+      operationId: create_project
+      summary: >
+        Create a project. `from: blank` creates it with no version. `from: example:<name>` saves the example's
+        newest six texts as version 1; the copy is the workspace's own. `from: import` is not available in this
+        version: 400 (when it is built, an import that does not validate will answer 422 `pack_invalid` and create
+        nothing: a MINOR change). A repeated idempotency_key answers 201 with the project as it is now and creates
+        nothing
       requestBody:
         required: true
         content: { application/json: { schema: { $ref: "#/components/schemas/ProjectCreate" } } }
       responses:
         "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Project" } } } }
-        "400": { $ref: "#/components/responses/Error" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /v1/projects/{project}:
     parameters: [{ $ref: "#/components/parameters/project" }]
     get:
+      operationId: get_project
       summary: A project with its version list
       parameters: [{ $ref: "#/components/parameters/tenant" }]
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Project" } } } }
-        "404": { $ref: "#/components/responses/Error" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
     patch:
-      summary: Rename a project
+      operationId: rename_project
+      summary: Rename a project; `updated` moves. 400 on `_examples` or for a name that is not a slug
       requestBody:
         required: true
         content:
@@ -66,22 +102,37 @@ paths:
             schema:
               type: object
               required: [tenant, name]
-              properties: { tenant: { type: string }, name: { type: string } }
+              properties: { tenant: { $ref: "#/components/schemas/Tenant" }, name: { $ref: "#/components/schemas/ProjectName" } }
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Project" } } } }
-        "404": { $ref: "#/components/responses/Error" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /v1/projects/{project}/versions/{n}:
-    parameters: [{ $ref: "#/components/parameters/project" }, { name: n, in: path, required: true, schema: { type: integer, minimum: 1 } }]
+    parameters:
+      - { $ref: "#/components/parameters/project" }
+      - { name: n, in: path, required: true, schema: { type: integer, minimum: 1, maximum: 2147483647 }, description: "outside 1 to 2³¹−1, or not a whole number: 400" }
     get:
+      operationId: get_version
       summary: One saved pack version (immutable)
       parameters: [{ $ref: "#/components/parameters/tenant" }]
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Version" } } } }
-        "404": { $ref: "#/components/responses/Error" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /v1/projects/{project}/versions:
     parameters: [{ $ref: "#/components/parameters/project" }]
     post:
-      summary: Validate and, when ok, save version n+1
+      operationId: save_version
+      summary: >
+        Validate and, when ok, save version n+1 (201). When not ok, 200 `{saved: false}`: nothing is stored and the
+        key stays free, so the same key saves once the pack is fixed. A repeated key returns the first answer; a key
+        is unique within a tenant, so a key reused on another project returns the first project's `n` (placeholder,
+        D-B-21 (5)). Two saves at once get n and n+1. 400 on `_examples`, for files that are not the six texts or a
+        text over its limits, and for a form_state over 256 kB
       requestBody:
         required: true
         content:
@@ -90,10 +141,12 @@ paths:
               type: object
               required: [tenant, idempotency_key, files]
               properties:
-                tenant: { type: string }
-                idempotency_key: { type: string }
+                tenant: { $ref: "#/components/schemas/Tenant" }
+                idempotency_key: { $ref: "#/components/schemas/IdempotencyKey" }
                 files: { $ref: "#/components/schemas/Files" }
-                form_state: { type: object, description: "the builder's own JSON, at most 256 kB; never read by the engine" }
+                form_state:
+                  type: [object, "null"]
+                  description: "the builder's own JSON, at most 256 kB as JSON text; never read by the engine; null or left out stores none"
       responses:
         "201":
           description: Saved
@@ -102,7 +155,7 @@ paths:
               schema:
                 type: object
                 required: [n, validate]
-                properties: { n: { type: integer }, validate: { $ref: "#/components/schemas/Validate" } }
+                properties: { n: { type: integer, minimum: 1 }, validate: { $ref: "#/components/schemas/Validate" } }
         "200":
           description: Not saved, the pack is not valid
           content:
@@ -111,9 +164,17 @@ paths:
                 type: object
                 required: [saved, validate]
                 properties: { saved: { const: false }, validate: { $ref: "#/components/schemas/Validate" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /v1/packs/validate:
     post:
-      summary: Check six files; saves nothing (the builder's live checks)
+      operationId: validate
+      summary: >
+        Check six texts; saves nothing (the builder's live checks); no tenant. A pack with errors is a valid
+        request: 200 with `ok: false`. Not the six texts, a text that is not a string, or a text over 256 kB or
+        over 100,000 YAML values: 400 with `details` naming the file
       requestBody:
         required: true
         content:
@@ -121,10 +182,16 @@ paths:
             schema: { type: object, required: [files], properties: { files: { $ref: "#/components/schemas/Files" } } }
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Validate" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
 
   /v1/jobs:
     get:
-      summary: The tenant's jobs
+      operationId: list_jobs
+      summary: >
+        The tenant's jobs, newest first by `created`. `changed_since` (a time with no zone is UTC) keeps the jobs
+        created, started or finished at or after it, and every job still queued or running. An unknown `state` is
+        a 400; an unknown project gives []
       parameters:
         - { $ref: "#/components/parameters/tenant" }
         - { name: project, in: query, schema: { type: string } }
@@ -134,8 +201,20 @@ paths:
         "200":
           description: OK
           content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Job" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/Unavailable" }
     post:
-      summary: Queue a run; a repeated idempotency_key returns the first job
+      operationId: create_job
+      summary: >
+        Queue a job. Checked in this order (placeholder, D-B-23 (5)): `_examples` 400; a repeated idempotency_key
+        returns the first answer and queues nothing (201, state `queued`, the position it holds now while it waits,
+        else the one it was first given; D-B-23 (1)); 400 for seeds or limits.run_max_s under 1, a study the
+        registry does not list, an unknown corner, `all` for S-7 or S-8, and a wrong `compare`; 404 for a project
+        or version that is not the tenant's (each pack of `compare` too, revealing nothing about it); 422
+        `study_not_ready` with `details` naming what the version lacks (S-6, not available yet, answers 422 with
+        path `study` for every pack). A key that was used by a job of a project deleted since answers 409
+        `conflict`
       requestBody:
         required: true
         content: { application/json: { schema: { $ref: "#/components/schemas/JobCreate" } } }
@@ -147,72 +226,124 @@ paths:
               schema:
                 type: object
                 required: [job_id, state, position]
-                properties: { job_id: { type: string }, state: { const: queued }, position: { type: integer } }
-        "422": { $ref: "#/components/responses/Error" }
+                properties: { job_id: { type: string }, state: { const: queued }, position: { type: integer, minimum: 1 } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/NotReady" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /v1/jobs/{job_id}:
-    parameters: [{ name: job_id, in: path, required: true, schema: { type: string } }]
+    parameters: [{ $ref: "#/components/parameters/job_id" }]
     get:
+      operationId: get_job
       summary: One job
       parameters: [{ $ref: "#/components/parameters/tenant" }]
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Job" } } } }
-        "404": { $ref: "#/components/responses/Error" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /v1/jobs/{job_id}/cancel:
-    parameters: [{ name: job_id, in: path, required: true, schema: { type: string } }]
+    parameters: [{ $ref: "#/components/parameters/job_id" }]
     post:
-      summary: Cancel a job; 409 when it has already finished
+      operationId: cancel_job
+      summary: >
+        Cancel a job. A queued job is `cancelled` at once (`started` stays null). A running job stays `running`
+        until its worker stops it, then ends `cancelled`; asking again is fine. A finished job answers 409
+        `finished`. 400 on `_examples`
       requestBody:
         required: true
-        content: { application/json: { schema: { type: object, required: [tenant], properties: { tenant: { type: string } } } } }
+        content: { application/json: { schema: { type: object, required: [tenant], properties: { tenant: { $ref: "#/components/schemas/Tenant" } } } } }
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Job" } } } }
-        "409": { $ref: "#/components/responses/Error" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/Unavailable" }
 
   /v1/runs:
     get:
-      summary: Run headers (the results.h5 root attributes), newest first
+      operationId: list_runs
+      summary: >
+        Run headers from the run index, newest first by the index's `created` (when the job finished, by the
+        database's clock; the header's own `created` is the study's). Each filter is an exact match, and an unknown
+        value gives []. `corner=weak` does not return runs of corner `all` (placeholder, D-B-19 (8)). Opens no file
       parameters:
         - { $ref: "#/components/parameters/tenant" }
         - { name: project, in: query, schema: { type: string } }
-        - { name: study, in: query, schema: { type: string } }
+        - { name: study, in: query, schema: { type: string }, description: "e.g. S-2" }
         - { name: corner, in: query, schema: { type: string } }
       responses:
         "200":
           description: OK
           content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/RunHeader" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /v1/runs/{run_id}:
-    parameters: [{ name: run_id, in: path, required: true, schema: { type: string } }]
+    parameters: [{ $ref: "#/components/parameters/run_id" }]
     get:
-      summary: One run as the study wrote it; the engine computes no verdict when reading
-      parameters: [{ $ref: "#/components/parameters/tenant" }, { name: project, in: query, required: true, schema: { type: string } }]
+      operationId: get_run
+      summary: >
+        One run as the study wrote it; the engine computes no verdict when reading. 400 without `project`; 404 when
+        the run is not of that project of that tenant, or its folder is gone
+      parameters: [{ $ref: "#/components/parameters/tenant" }, { $ref: "#/components/parameters/runProject" }]
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Run" } } } }
-        "404": { $ref: "#/components/responses/Error" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /v1/runs/{run_id}/files/{name}:
     parameters:
-      - { name: run_id, in: path, required: true, schema: { type: string } }
-      - { name: name, in: path, required: true, schema: { type: string, pattern: "^(fig_[A-Za-z0-9_-]+\\.svg|results\\.csv|results\\.h5|run\\.log)$" } }
+      - { $ref: "#/components/parameters/run_id" }
+      - name: name
+        in: path
+        required: true
+        schema: { type: string }
+        description: >
+          A name of the form fig_<letters, digits, _ or ->.svg, results.csv, results.h5 or run.log, that is in the
+          run's `files`. Any other name answers 404 (never 400), so the form is not a schema pattern
     get:
-      summary: A run file's bytes
-      parameters: [{ $ref: "#/components/parameters/tenant" }, { name: project, in: query, required: true, schema: { type: string } }]
+      operationId: run_file
+      summary: A run file's bytes, streamed, with its size in Content-Length and the content type its name gives
+      parameters: [{ $ref: "#/components/parameters/tenant" }, { $ref: "#/components/parameters/runProject" }]
       responses:
-        "200": { description: The file, content: { application/octet-stream: { schema: { type: string, format: binary } } } }
-        "404": { $ref: "#/components/responses/Error" }
+        "200":
+          description: The file
+          content:
+            image/svg+xml: { schema: { type: string, format: binary } }
+            text/csv: { schema: { type: string, format: binary } }
+            application/x-hdf5: { schema: { type: string, format: binary } }
+            text/plain: { schema: { type: string, format: binary }, description: run.log }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
 
   /v1/examples:
     get:
+      operationId: examples
       summary: >
-        The made-up example projects. They are projects of the reserved tenant _examples: GET /v1/projects/{name},
-        /v1/projects/{name}/versions/{n}, /v1/jobs, /v1/runs and /v1/runs/{run_id} (and its files) answer for
-        tenant=_examples like for any tenant; nothing can be written there
+        The made-up example projects, by name, each described by its newest version. They are the projects of the
+        reserved tenant _examples: GET /v1/projects/{name}, /v1/projects/{name}/versions/{n}, /v1/jobs, /v1/runs
+        and /v1/runs/{run_id} (and its files) and the archive answer for tenant=_examples like for any tenant;
+        nothing can be written there (400). To use an example in a study, a workspace starts a project from it
+        (POST /v1/projects with `from: example:<name>`). No tenant; reads no result file
       responses:
         "200":
           description: OK
           content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/ExampleSummary" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /v1/examples/{name}:
     parameters: [{ name: name, in: path, required: true, schema: { type: string } }]
     get:
-      summary: An example's six files and its runs
+      operationId: example
+      summary: An example's six texts (its newest version) and its runs, newest first as GET /v1/runs gives them; 404 for a name that is not an example
       responses:
         "200":
           description: OK
@@ -225,61 +356,138 @@ paths:
                   name: { type: string }
                   files: { $ref: "#/components/schemas/Files" }
                   runs: { type: array, items: { $ref: "#/components/schemas/RunHeader" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
 
   /v1/sources:
     get:
-      summary: Data sources (after launch, P8); there is no write call
+      operationId: sources
+      summary: Data sources; there is no write call. Not served before product version 0.0.2 (F-04)
       responses:
         "200":
           description: OK
           content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Source" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
   /v1/sources/{id}/versions/{version}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
       - { name: version, in: path, required: true, schema: { type: string } }
     get:
-      summary: A source version's manifest, elements and heaters, for the picker
+      operationId: source_version
+      summary: A source version's manifest, elements and heaters, for the picker. Not served before product version 0.0.2 (F-04)
       responses:
         "200": { description: OK, content: { application/json: { schema: { type: object, additionalProperties: true } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   /v1/tenants/{tenant}/usage:
     parameters: [{ $ref: "#/components/parameters/tenantPath" }]
     get:
-      summary: Runs, run time and storage, for Account, the storage check and the launch readings
+      operationId: usage
+      summary: >
+        Runs, run time and storage, for Account, the storage check and the launch readings. `runs` and `run_s`
+        count the jobs that started (not were created) between `from` and `to`, UTC days, both included; all time
+        when left out. `storage_bytes` is what the tenant stores now (pack versions and results), whatever the dates
+        say. A date not written YYYY-MM-DD, or `to` before `from`, is a 400. Read from the tables only
       parameters:
         - { name: from, in: query, schema: { type: string, format: date } }
         - { name: to, in: query, schema: { type: string, format: date } }
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Usage" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /v1/tenants/{tenant}/projects/{project}/archive:
     parameters: [{ $ref: "#/components/parameters/tenantPath" }, { $ref: "#/components/parameters/project" }]
     get:
-      summary: A .zip of the project's pack versions and results (account export)
+      operationId: archive
+      summary: >
+        A .zip of the project's pack versions and runs (account export), streamed with no Content-Length and
+        `Content-Disposition: attachment; filename="<folder>.zip"`. Layout: one folder named after the project (its
+        id when the name is not a slug), `v<n>/` with the six files of each version (README.md, design.yaml,
+        pdk.yaml, profile.yaml, bench.yaml, gates.yaml), `runs/<run_id>/` with report.md and the run's files, the
+        runs taken from the run index, oldest first. A run whose folder is gone is left out. 404 before the first
+        byte for a project that is not the tenant's; a project deleted while the zip streams ends it early (the 200
+        was sent). `_examples` is readable
       responses:
         "200": { description: The archive, content: { application/zip: { schema: { type: string, format: binary } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /v1/tenants/{tenant}/projects/{project}:
     parameters: [{ $ref: "#/components/parameters/tenantPath" }, { $ref: "#/components/parameters/project" }]
     delete:
-      summary: Delete a project with its versions, jobs, runs and files; cancels running jobs first
+      operationId: delete_project
+      summary: >
+        Delete a project with its versions, jobs, runs and files; cancels its jobs first (a running one is stopped
+        by its worker) and frees the idempotency_key it was created with. The workspace's usage events are kept.
+        404 when the project is gone already (web counts that as done) or is another tenant's. 400 on `_examples`,
+        and nothing is removed
       responses:
         "204": { description: Deleted }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /v1/tenants/{tenant}:
     parameters: [{ $ref: "#/components/parameters/tenantPath" }]
     delete:
-      summary: Delete everything of a workspace (account deletion); safe to repeat
+      operationId: delete_tenant
+      summary: >
+        Delete everything of a workspace (account deletion), its usage events included; cancels its jobs first.
+        Safe to repeat: a workspace with nothing left answers 204 again. 400 on `_examples` (nothing is removed) and
+        for a tenant that is not a workspace id
       responses:
         "204": { description: Deleted }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/Unavailable" }
 
 components:
   securitySchemes:
     serviceToken: { type: http, scheme: bearer }
   parameters:
-    tenant: { name: tenant, in: query, required: true, schema: { type: string } }
-    tenantPath: { name: tenant, in: path, required: true, schema: { type: string } }
-    project: { name: project, in: path, required: true, schema: { type: string } }
+    tenant: { name: tenant, in: query, required: true, schema: { $ref: "#/components/schemas/Tenant" } }
+    tenantPath: { name: tenant, in: path, required: true, schema: { $ref: "#/components/schemas/Tenant" } }
+    project:
+      name: project
+      in: path
+      required: true
+      schema: { type: string }
+      description: "a project id: `p_<32 hex>` for a workspace's project, the example's name under _examples; any other id answers 404"
+    runProject: { name: project, in: query, required: true, schema: { type: string }, description: the run's project id }
+    job_id: { name: job_id, in: path, required: true, schema: { type: string }, description: "`j_<32 hex>`; any other id answers 404" }
+    run_id:
+      name: run_id
+      in: path
+      required: true
+      schema: { type: string }
+      description: "`<YYYY-MM-DDTHH-MM, UTC>_s<N>_<project name>_<corner>`, then `-2`, `-3`… when a second run starts in the same minute; unique within a tenant; any other id answers 404"
   responses:
     Error:
       description: Error (400, 401, 404 not found or wrong tenant, 409 state conflict, 422 not ready for this study, 503)
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    BadRequest:
+      description: >
+        `bad_request`: a malformed request, a bad tenant, or a write on `_examples` ("The example projects are
+        read-only"). The message is plain words web may show; `details` name the field or file
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    Unauthorized:
+      description: "`unauthorized`: the service token is missing or wrong"
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    NotFound:
+      description: "`not_found`, message `Not found`: unknown, deleted, or another tenant's; the same body in every case"
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    Conflict:
+      description: "`finished` (cancel of a finished job) or `conflict` (an idempotency_key of a job that is gone)"
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    NotReady:
+      description: "`study_not_ready`: the version lacks what the study needs; `details` name each missing key"
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    Unavailable:
+      description: "`unavailable`: the database does not answer (every call that reads it), or has no engine tables (health)"
       content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
   schemas:
     Error:
@@ -290,13 +498,25 @@ components:
           type: object
           required: [code, message]
           properties:
-            code: { type: string }
+            code: { type: string, description: "bad_request, unauthorized, not_found, conflict, finished, study_not_ready, unavailable" }
             message: { type: string }
             details: { type: array, items: { $ref: "#/components/schemas/Problem" } }
     Problem:
       type: object
+      description: >
+        One problem. `file` is a pack file (`design.yaml`, …) or `request` for a field of the request; `path` is
+        the key or field (`compare.1`, `study`, `form_state`), "" for the whole file
       required: [file, path, message]
       properties: { file: { type: string }, path: { type: string }, message: { type: string } }
+    Tenant:
+      type: string
+      description: "a web workspace id (a UUID, any case) or `_examples`; anything else is a 400"
+      pattern: "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|_examples)$"
+    IdempotencyKey: { type: string, minLength: 1, maxLength: 128, description: unique within a tenant }
+    ProjectName:
+      type: string
+      description: "a slug: 1 to 64 lower-case letters, digits or '-', starting with a letter or digit; need not be unique"
+      pattern: "^[a-z0-9][a-z0-9-]{0,63}$"
     Health:
       type: object
       required: [api_version, engine_version, git_commit, db, workers_alive, queue_length, calibration_methods]
@@ -305,12 +525,13 @@ components:
         engine_version: { type: string }
         git_commit: { type: string }
         db: { type: string }
-        workers_alive: { type: integer }
-        queue_length: { type: integer }
+        workers_alive: { type: integer, description: "workers heard from within QTWIN_WORKER_LOST_S" }
+        queue_length: { type: integer, description: jobs waiting, over every tenant }
         calibration_methods: { type: array, items: { type: string } }
     Worker:
       type: object
-      required: [id, state]
+      description: one per worker slot; `since` is when its state last changed (UTC). It carries no tenant or project
+      required: [id, state, job_id, since]
       properties:
         id: { type: string }
         state: { enum: [idle, busy] }
@@ -325,12 +546,23 @@ components:
           type: array
           items:
             type: object
-            required: [id, name, corners, needs]
+            required: [id, name, corners, needs, available]
             properties:
               id: { type: string }
               name: { type: string }
-              corners: { type: array, items: { type: string } }
-              needs: { type: array, items: { type: string } }
+              corners:
+                type: array
+                items: { enum: [nominal, weak, best] }
+                description: >
+                  the corners a study runs at; `all` is not listed, but is a job's and a run's corner (one job, one
+                  run, every corner) for every study but S-7 and S-8
+              needs:
+                type: array
+                items: { type: string }
+                description: >
+                  the keys the study needs, for the default design (each need's first alternative; optional needs
+                  left out; placeholder, D-B-20 (1)); a pack's exact list is validate's `studies.<id>.missing`
+              available: { type: boolean, description: "false for a study not built yet (S-6): a job for it answers 422" }
         adapters:
           type: array
           items:
@@ -339,6 +571,10 @@ components:
             properties: { name: { type: string }, kind: { enum: [builtin, plugin, source] }, available: { type: boolean } }
         keys:
           type: array
+          description: >
+            the keys of profile.yaml and bench.yaml the studies read. A path may end in `*` (a group, such as
+            `loss_budget.*`) or hold `<variant>`: not a key to offer as typed. gates.yaml has no key per quantity: a
+            study finds what a gate measures from its name and metric (placeholder, D-B-12 (1))
           items:
             type: object
             required: [file, path]
@@ -352,8 +588,11 @@ components:
           items: { type: object, required: [name, available], properties: { name: { type: string }, available: { type: boolean } } }
     Files:
       type: object
-      description: the six pack texts, each at most 256 kB
+      description: >
+        the six pack texts, each at most 256 kB of UTF-8 and at most 100,000 YAML values (MAX_NODES); a text over
+        either limit is a 400 naming its file. Exactly these six keys
       required: [readme, design, pdk, profile, bench, gates]
+      additionalProperties: false
       properties:
         readme: { type: string, maxLength: 262144 }
         design: { type: string, maxLength: 262144 }
@@ -366,17 +605,23 @@ components:
       required: [ok, errors, warnings, evidence, worst_label, studies]
       properties:
         ok: { type: boolean }
-        errors: { type: array, items: { $ref: "#/components/schemas/Problem" } }
+        errors:
+          type: array
+          items: { $ref: "#/components/schemas/Problem" }
+          description: >
+            the loader's errors; an empty file is one error on that file, path "". An adapter in pdk.yaml that the
+            registry does not list is an error on pdk.yaml, path `adapter`
         warnings: { type: array, items: { $ref: "#/components/schemas/Problem" } }
         evidence:
           type: object
+          description: the statuses of the profile and bench values counted; zeros for a pack that does not load
           properties:
             measured: { type: integer }
             target: { type: integer }
             calculated: { type: integer }
             literature: { type: integer }
             inference: { type: integer }
-        worst_label: { type: string }
+        worst_label: { type: string, description: "the worst input label, e.g. target + inference; `none` for a pack with no value" }
         studies:
           type: object
           additionalProperties:
@@ -387,14 +632,19 @@ components:
       type: object
       required: [tenant, idempotency_key, name, from]
       properties:
-        tenant: { type: string }
-        idempotency_key: { type: string }
-        name: { type: string }
-        from: { type: string, pattern: "^(blank|import|example:[a-z0-9-]+)$" }
-        files: { $ref: "#/components/schemas/Files" }
+        tenant: { $ref: "#/components/schemas/Tenant" }
+        idempotency_key: { $ref: "#/components/schemas/IdempotencyKey" }
+        name: { $ref: "#/components/schemas/ProjectName" }
+        from:
+          type: string
+          pattern: "^(blank|import|example:[a-z0-9-]+)$"
+          description: "`import` is a 400 in this version; `example:<name>` of no example is a 400 with path `from`"
+        files:
+          $ref: "#/components/schemas/Files"
+          description: "only with `from: import`; sent with blank or an example it is a 400 with path `files`"
     ProjectSummary:
       type: object
-      required: [project_id, name, created_from, current_version, updated]
+      required: [project_id, name, created_from, current_version, updated, worst_label, last_run]
       properties:
         project_id: { type: string }
         name: { type: string }
@@ -402,11 +652,12 @@ components:
         current_version: { type: [integer, "null"] }
         updated: { type: string, format: date-time }
         worst_label: { type: [string, "null"] }
-        last_run: { type: [string, "null"] }
+        last_run: { type: [string, "null"], description: the newest run's id }
     Project:
       allOf:
         - $ref: "#/components/schemas/ProjectSummary"
         - type: object
+          required: [versions]
           properties:
             versions:
               type: array
@@ -417,7 +668,7 @@ components:
                 properties: { n: { type: integer }, created: { type: string, format: date-time } }
     Version:
       type: object
-      required: [n, files, validate, created]
+      required: [n, files, form_state, validate, created]
       properties:
         n: { type: integer }
         files: { $ref: "#/components/schemas/Files" }
@@ -425,22 +676,44 @@ components:
         validate: { $ref: "#/components/schemas/Validate" }
         created: { type: string, format: date-time }
     JobState: { enum: [queued, running, done, failed, cancelled] }
+    Corner:
+      enum: [nominal, weak, best, all]
+      description: "`all` runs every corner as one job and writes one run of corner `all`; S-7 and S-8 refuse it (400)"
+    Compared:
+      type: object
+      required: [project, version]
+      properties:
+        project: { type: string }
+        version: { type: integer, minimum: 1, maximum: 2147483647, description: "outside this range a 400, path `compare.<i>.version`" }
     JobCreate:
       type: object
       required: [tenant, project, pack_version, idempotency_key, study, corner, seeds, limits]
       properties:
-        tenant: { type: string }
+        tenant: { $ref: "#/components/schemas/Tenant" }
         project: { type: string }
-        pack_version: { type: integer }
-        idempotency_key: { type: string }
-        study: { type: string }
-        corner: { type: string }
-        seeds: { type: integer, minimum: 1 }
+        pack_version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+          description: "outside this range a 400 with path `pack_version` (as on get_version); a version the project does not have is a 404"
+        idempotency_key: { $ref: "#/components/schemas/IdempotencyKey" }
+        study: { type: string, description: "a study id of the registry, e.g. S-2; another is a 400" }
+        corner: { $ref: "#/components/schemas/Corner" }
+        seeds: { type: integer, minimum: 1, maximum: 2147483647 }
         options: { type: object }
         limits:
           type: object
           required: [run_max_s]
-          properties: { run_max_s: { type: integer, minimum: 1 } }
+          properties: { run_max_s: { type: integer, minimum: 1, maximum: 2147483647 } }
+        compare:
+          type: [array, "null"]
+          maxItems: 15
+          items: { $ref: "#/components/schemas/Compared" }
+          description: >
+            S-8 only, and required for it: the other packs compared with the job's own version, each a version of a
+            project of the job's own tenant (404 otherwise). A list sent with another study (an empty one
+            included), empty for S-8, or naming a pack twice (the job's own included), is a 400 with path `compare`
+            or `compare.<i>`; null is the same as none sent. At most 15 (placeholder, D-B-23 (2))
     Job:
       type: object
       required: [job_id, tenant, project, study, corner, seeds, pack_version, state, created]
@@ -449,58 +722,86 @@ components:
         tenant: { type: string }
         project: { type: string }
         study: { type: string }
-        corner: { type: string }
+        corner: { $ref: "#/components/schemas/Corner" }
         seeds: { type: integer }
         pack_version: { type: integer }
         state: { $ref: "#/components/schemas/JobState" }
-        position: { type: [integer, "null"] }
+        position:
+          type: [integer, "null"]
+          description: >
+            the place in the whole queue while queued (1 is next), else null. It can go up as well as down: the
+            queue is shared fairly between tenants
         progress: { type: [number, "null"] }
-        eta_s: { type: [integer, "null"] }
-        run_s: { type: [integer, "null"] }
-        run_id: { type: [string, "null"] }
-        reason: { enum: [pack_invalid, time_limit, memory, study_error, worker_lost, null] }
+        eta_s: { type: [integer, "null"], description: "estimated from progress while running, else null (placeholder, D-B-23 (3))" }
+        run_s: { type: [integer, "null"], description: the time since it started while running, then the run time }
+        run_id:
+          type: [string, "null"]
+          description: >
+            the run's id, held from the start of the study; the run is readable only once the state is `done`
+            (cleared at any other end)
+        reason:
+          enum: [pack_invalid, time_limit, memory, study_error, worker_lost, null]
+          description: >
+            why a job `failed`. An S-8 job whose compared pack is gone or no longer loads when it starts ends
+            `pack_invalid`, its log_tail naming only the item's place (`compare.<i>`) (placeholder, D-B-23 (7))
         log_tail: { type: [string, "null"] }
         created: { type: string, format: date-time }
         started: { type: [string, "null"], format: date-time }
         finished: { type: [string, "null"], format: date-time }
+        compare:
+          type: [array, "null"]
+          items: { $ref: "#/components/schemas/Compared" }
+          description: S-8's other packs, in the order sent; null for every other study
+        cancel_requested:
+          type: boolean
+          description: >
+            true once a cancel reached the job while it was running: it stays `running` until its worker stops it,
+            and web can show that it is being stopped. False for a job never asked to stop, and for a queued job
+            cancelled at once. The engine always sends it; not required, so web's mock still validates
     RunHeader:
       type: object
       description: >
-        A run's root attributes as the study wrote them (spec §10.3). The engine may send more; web reads only
-        these. evidence_label, pack_version, adapter, run_id and created are needed for the honesty line: a run
-        without them gets no report.
+        A run's root attributes as the study wrote them, with `pack_version` the job's version from the run index.
+        The engine may send more; web reads only these. evidence_label, pack_version, adapter, run_id and created
+        are needed for the honesty line: a run without them gets no report.
       required: [run_id, project, study, corner, pack_version, seeds, created, verdict, evidence_label, adapter]
       additionalProperties: true
       properties:
-        run_id: { type: string, description: "e.g. 2026-11-24T10-12_s2_<project>_nominal" }
+        run_id: { type: string, description: "e.g. 2026-11-24T10-12_s2_<project name>_nominal" }
         project: { type: string }
         study: { type: string, pattern: "^S-[0-9]+$" }
-        corner: { enum: [nominal, weak, best, all] }
+        corner: { $ref: "#/components/schemas/Corner" }
         pack_version: { type: integer, minimum: 1 }
         pack_date: { type: [string, "null"], description: "the pack's date (README front matter), YYYY-MM-DD" }
         adapter: { type: string, description: the PDK adapter }
         pdk_version: { type: [string, "null"] }
-        seeds: { type: integer, minimum: 1 }
+        seeds: { type: integer, minimum: 1, description: "1 for the studies that draw no chip (S-1, S-8)" }
         git_commit: { type: [string, "null"], description: the engine's commit that ran the study }
         evidence_label: { type: string, description: "the worst label of the inputs, e.g. target + inference" }
         rung: { type: [string, "null"], description: the calibration rung }
-        created: { type: string, format: date-time, description: when the run finished }
+        created: { type: string, format: date-time, description: when the run finished, by the study's clock }
         wall_time: { type: [number, "null"], description: run time in seconds }
         state: { type: string }
-        verdict: { type: string, description: "the study's own verdict: PASS, AT RISK, FAIL or N/A; web never computes one" }
+        verdict: { enum: [PASS, AT RISK, FAIL, N/A], description: "the study's own verdict; web never computes one" }
         summary: { type: [string, "null"], description: the one-line result }
     GateRow:
       type: object
-      description: one row of the study's gate table, as written
+      description: >
+        one row of the study's gate table, as written. A run of corner `all` names each corner, or `all` for a
+        value that holds at every corner. An S-8 row names its pack in `pack`
       required: [gate, corner, predicted, threshold, verdict, status]
       additionalProperties: true
       properties:
         gate: { type: string, description: the gate id of gates.yaml }
         pack: { type: string }
-        corner: { enum: [nominal, weak, best, all] }
+        corner: { $ref: "#/components/schemas/Corner" }
         predicted: { type: string, description: "the predicted value as text, with its unit" }
         threshold: { type: string }
-        verdict: { type: string, description: "PASS, AT RISK, FAIL or N/A" }
+        verdict:
+          enum: [PASS, AT RISK, FAIL, N/A, INFO]
+          description: >
+            INFO marks a row that reports a value and is not scored; it never enters the run's verdict (placeholder,
+            D-B-16 (2))
         status: { type: string, description: "the evidence label of this row, e.g. calculated + inference; a row without one refuses the report" }
     Chart:
       type: object
@@ -526,6 +827,19 @@ components:
         status: { type: string, description: the evidence label of the summary }
         spark: { type: array, items: { type: number }, description: "the figure's values; at most a few dozen" }
         chart: { $ref: "#/components/schemas/Chart" }
+    Compare:
+      type: object
+      description: >
+        S-8's table, one entry per pack in the order compared, the job's own first. Two packs of the same name are
+        labelled apart in `packs` (by README version, then project version, then their place: `<name> (pack <i>)`).
+        An S-8 run header's own `packs` holds the same labels
+      additionalProperties: true
+      properties:
+        packs: { type: array, items: { type: string } }
+        fibre_to_fibre_db: { type: array, items: { type: [number, "null"] } }
+        transmission_pct: { type: array, items: { type: [number, "null"] } }
+        coincidence_gain: { type: array, items: { type: [number, "null"] } }
+        hom_scan_apd: { type: array, items: { type: string } }
     Run:
       type: object
       required: [attributes, gates, files, report_md]
@@ -533,20 +847,23 @@ components:
         attributes: { $ref: "#/components/schemas/RunHeader" }
         gates: { type: array, items: { $ref: "#/components/schemas/GateRow" } }
         summary: { $ref: "#/components/schemas/RunSummary" }
-        compare: { type: [object, "null"], additionalProperties: true, description: "S-8 only; not read by web yet" }
+        compare:
+          oneOf: [{ $ref: "#/components/schemas/Compare" }, { type: "null" }]
+          description: "S-8 only; null for every other study"
         files:
           type: array
+          description: the run's files of the run-file name form, run.log included when it exists
           items:
             type: object
             required: [name, bytes, type]
-            properties: { name: { type: string }, bytes: { type: integer }, type: { type: string } }
+            properties: { name: { type: string }, bytes: { type: integer }, type: { type: string, description: the content type } }
         report_md: { type: string }
     ExampleSummary:
       type: object
       required: [name, version, modes, adapter, worst_label]
       properties:
         name: { type: string }
-        version: { type: string }
+        version: { type: string, description: "the README front matter's version string, e.g. 1.0" }
         modes: { type: integer }
         adapter: { type: string }
         worst_label: { type: string }

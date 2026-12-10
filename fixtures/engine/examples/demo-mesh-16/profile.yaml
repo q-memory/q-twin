@@ -4,17 +4,27 @@ chip:
   coupler_spread_pct: {label: "Coupler split spread", value: [1, 3], unit: "± %", status: target + inference, source: "made-up example"}
   path_matching_um: {label: "Path matching", value: 50, unit: µm, status: target, source: "made-up example"}
 optics:
-  loss_per_mzi_db: {label: "Loss per MZI", value: 0.15, unit: dB, status: target, source: "made-up example"}
+  loss_per_mzi_db: {label: "Loss per MZI", value: [0.10, 0.16], unit: dB, status: target + inference, source: "made-up example: 2 × MMI excess loss"}
   edge_coupler_db: {label: "Edge coupler, per facet", value: 2.0, unit: dB, status: literature, source: "made-up example", corners: {best: 1.2, weak: 3.0}}
-  mesh_loss_db: {label: "Mesh loss, 16 deep", value: 2.4, unit: dB, status: calculated, source: "made-up example: 16 × 0.15 dB"}
-  fibre_to_fibre_db: {label: "Fibre to fibre", value: 6.6, unit: dB, status: calculated, source: "made-up example: loss budget total"}
+  propagation_db_per_cm: {label: "Propagation loss", value: 0.3, unit: dB/cm, status: target, source: "made-up example"}
+  path_length_cm: {label: "Longest path length", value: 1.0, unit: cm, status: calculated, source: "made-up example"}
+  mmi_excess_loss_db: {label: "MMI 2×2 excess loss", value: [0.05, 0.08], unit: dB, status: target + inference, source: "made-up example"}
+  mmi_split_pct: {label: "MMI split, nominal", value: 50, unit: "%", status: target, source: "made-up example"}
+  mmi_split_spread_pct: {label: "MMI split spread", value: [1, 3], unit: "± %", status: target + inference, source: "made-up example"}
+  pigtails_db: {label: "Fibre pigtails and splices", value: 0.2, unit: dB, status: target, source: "made-up example"}
+  mesh_loss_db: {label: "Mesh loss, 16 deep", value: 2.08, unit: dB, status: calculated, source: "made-up example: 16 × 2 × 0.065 dB"}
+  fibre_to_fibre_db: {label: "Fibre to fibre", value: 6.58, unit: dB, status: calculated, source: "made-up example: loss budget total"}
 heaters:
   p_pi_standard_mW: {label: "Pπ, standard heater", value: [20, 40], unit: mW, distribution: uniform, status: literature, source: "made-up example"}
   safe_power_standard_mW: {label: "Safe power, standard heater", value: 80, unit: mW, status: target, source: "made-up example"}
   crosstalk_neighbour_pct: {label: "Heater crosstalk, neighbour", value: 5, unit: "% of self", status: target + inference, source: "made-up example"}
+  response_standard_us: {label: "Heater response τ, standard", value: [20, 50], unit: µs, status: target, source: "made-up example"}
+  drift_mrad_per_min: {label: "Phase drift, planning rate", value: [1, 3], unit: "mrad/min", status: target + inference, source: "made-up example"}
   driver: {label: "Driver", value: "256 channels, 16 bit", status: target, source: "made-up example"}
 loss_budget:
   edge_in: {label: "Edge coupler in", value: 2.0, unit: dB, status: literature, source: "made-up example"}
-  mesh_16: {label: "Mesh, 16 deep × 0.15 dB", value: 2.4, unit: dB, status: target, source: "made-up example"}
-  edge_out_splices: {label: "Edge coupler out + splices", value: 2.2, unit: dB, status: target, source: "made-up example"}
-  total: {label: "Total, fibre to fibre", value: 6.6, unit: dB, total: true, status: calculated, source: "made-up example: sum"}
+  propagation: {label: "Propagation, 1 cm × 0.3 dB/cm", value: 0.3, unit: dB, status: target, source: "made-up example"}
+  mesh_16: {label: "Mesh, 16 deep × 0.13 dB", value: 2.08, unit: dB, status: target, source: "made-up example"}
+  edge_out: {label: "Edge coupler out", value: 2.0, unit: dB, status: literature, source: "made-up example"}
+  pigtails: {label: "Fibre pigtails and splices", value: 0.2, unit: dB, status: target, source: "made-up example"}
+  total: {label: "Total, fibre to fibre", value: 6.58, unit: dB, total: true, status: calculated, source: "made-up example: sum"}

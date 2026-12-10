@@ -1,0 +1,3 @@
+# Made-up test gates.
+gates:
+  - {id: G1, name: loss, threshold: "≤ 5 dB", metric: fibre to fibre, study: S-1, status: target, source: "made-up test"}
