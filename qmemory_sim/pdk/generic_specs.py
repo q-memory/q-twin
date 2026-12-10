@@ -13,7 +13,7 @@ NAME = "generic_specs"
 
 class GenericSpecs:
     name = NAME
-    version = "gf.gpdk (geometry only)"
+    version = "pack values only"
 
     def element(self, kind: str, **geom: Any) -> None:
         return None

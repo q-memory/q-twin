@@ -5,8 +5,7 @@ The engine reads its settings when it starts, so each step is a restart with new
 2. the current token and the next one, while web switches to the next;
 3. the next one as the only token: the old one is refused.
 """
-import sqlalchemy
-from conftest import dev_settings
+from conftest import dev_settings, standin_database
 from fastapi.testclient import TestClient
 
 from engine.app import create_app
@@ -17,7 +16,7 @@ NEW = "new-token-" + "n" * 32
 
 def engine_with(**tokens) -> TestClient:
     app = create_app(dev_settings(**tokens))
-    app.state.db = sqlalchemy.create_engine("sqlite://")  # a database that answers
+    app.state.db = standin_database()  # a database that answers
     return TestClient(app)
 
 

@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, FastAPI
 
 import engine
 from engine import errors
-from engine.api import health
+from engine.api import health, projects, workers
 from engine.auth import require_token
 from engine.config import Settings, load_settings
 from engine.db import make_engine
@@ -36,5 +36,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # The token check sits on the router itself, so a route cannot be added without it.
     v1 = APIRouter(prefix="/v1", dependencies=[Depends(require_token)])
     v1.include_router(health.router)
+    v1.include_router(workers.router)
+    v1.include_router(projects.router)
     app.include_router(v1)
     return app

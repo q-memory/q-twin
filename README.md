@@ -94,6 +94,7 @@ starts. In production (`QTWIN_ENV=production`) it refuses to start with the valu
 | `QTWIN_WORKER_SLOTS` | `1` | Runs at once |
 | `QTWIN_WORKER_CORES` | `1` | Cores per run |
 | `QTWIN_WORKER_HEARTBEAT_S` | `10` | Seconds between a worker's heartbeats |
+| `QTWIN_WORKER_LOST_S` | `60` | Seconds without a heartbeat after which a worker counts as lost; at least twice the heartbeat. `GET /v1/health` counts only the workers heard from within it |
 | `QTWIN_GIT_COMMIT` | `unknown` | The commit the code was built from, reported by `GET /v1/health`. The image takes it as a build argument |
 | `SENTRY_DSN` | empty | Error reports. Empty means off; with a value, install the `sentry` extra |
 | `SENTRY_ENVIRONMENT` | the value of `QTWIN_ENV` | The environment name on error reports |

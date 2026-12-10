@@ -23,6 +23,9 @@ services:
       QTWIN_ENGINE_TOKEN: ${QTWIN_ENGINE_TOKEN:?the service token must be set}
       QTWIN_ENGINE_TOKEN_NEXT: ${QTWIN_ENGINE_TOKEN_NEXT:-}
       QTWIN_HOST_MODE: ${QTWIN_HOST_MODE:-public}
+      # Health counts the workers heard from within the lost-worker timeout: the same values as the worker's.
+      QTWIN_WORKER_HEARTBEAT_S: ${QTWIN_WORKER_HEARTBEAT_S:-10}
+      QTWIN_WORKER_LOST_S: ${QTWIN_WORKER_LOST_S:-60}
       SENTRY_DSN: ${SENTRY_DSN:-}
       SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-}
     volumes:
@@ -44,7 +47,7 @@ services:
   # engine-worker:
   #   image: q-twin-engine:${QTWIN_VERSION:-local}
   #   command: ["python", "-m", "engine.worker"]
-  #   environment: as engine-api, plus QTWIN_WORKER_SLOTS, QTWIN_WORKER_CORES and QTWIN_WORKER_HEARTBEAT_S
+  #   environment: as engine-api, plus QTWIN_WORKER_SLOTS and QTWIN_WORKER_CORES
   #   volumes: [engine-data:/data]
   #   depends_on: engine-api, healthy (it has migrated the database)
   #   cpus and mem_limit: one cap on the whole container, from variables

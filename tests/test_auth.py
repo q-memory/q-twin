@@ -1,8 +1,7 @@
 """The service token: every /v1 call needs it, either of two is accepted, and it is never logged."""
 import io
 
-import sqlalchemy
-from conftest import TOKEN, dev_settings
+from conftest import TOKEN, dev_settings, standin_database
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from route_tools import fill, operations
@@ -30,7 +29,7 @@ def test_the_token_is_accepted(client, auth):
 
 def test_the_next_token_is_accepted_as_well():
     app = create_app(dev_settings(QTWIN_ENGINE_TOKEN_NEXT="the-next-token"))
-    app.state.db = sqlalchemy.create_engine("sqlite://")
+    app.state.db = standin_database()
     client = TestClient(app)
     for token in (TOKEN, "the-next-token"):
         assert client.get("/v1/health", headers={"Authorization": f"Bearer {token}"}).status_code == 200

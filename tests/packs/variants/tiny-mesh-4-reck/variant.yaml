@@ -1,0 +1,8 @@
+base: tiny-mesh-4
+change: "mesh.family reck"
+version: "0.1-reck"
+design: {mesh: {family: reck}}
+profile:
+  optics:
+    loss_per_mzi_db: {value: 0.4, status: target, source: "made-up variant"}
+    new_leaf_db: {value: 1, status: target, source: "made-up variant"}

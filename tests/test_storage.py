@@ -185,3 +185,127 @@ def test_a_folder_that_is_not_a_run_folder_under_the_root_is_refused(storage, fo
 
     with pytest.raises(UnsafePath):
         storage.run_file(Path(folder.format(root=storage.root)), "run.log")
+
+
+# ----- the results folders and a run folder's ids
+
+
+def test_the_results_folders_follow_the_layout(storage):
+    project = storage.project_dir(WORKSPACE, "p1")
+    assert storage.results_dir(WORKSPACE, "p1") == project / "results"
+    assert storage.results_dir(WORKSPACE, "p1", "s1") == project / "results" / "s1"
+    assert storage.run_dir(WORKSPACE, "p1", "s1", RUN).parent == storage.results_dir(WORKSPACE, "p1", "s1")
+    assert refused(storage.results_dir, WORKSPACE, "p1", "../s1").status == 400
+
+
+def test_a_run_folder_gives_back_its_ids(storage):
+    run = storage.run_dir(EXAMPLES, "demo-mesh-6", "s1", RUN)
+    assert storage.run_parts(run) == (EXAMPLES, "demo-mesh-6", "s1", RUN)
+    assert storage.run_parts(run).project == "demo-mesh-6"
+
+
+@pytest.mark.parametrize("folder", ["/etc", "{root}/jobs/j1/pack", "{root}/tenants/" + WORKSPACE + "/projects/p1",
+                                    "{root}/tenants/someone/projects/p1/results/s1/" + RUN])
+def test_a_folder_that_is_not_a_run_folder_has_no_run_ids(storage, folder):
+    from pathlib import Path
+
+    with pytest.raises(UnsafePath):
+        storage.run_parts(Path(folder.format(root=storage.root)))
+
+
+# ----- opening without following a link (a link planted between the check and the use)
+
+
+def a_run_with_a_log(storage):
+    run = storage.run_dir(WORKSPACE, "p1", "s1", RUN)
+    run.mkdir(parents=True)
+    (run / "run.log").write_text("line 1\n")
+    return run
+
+
+def test_a_file_below_the_root_opens(storage):
+    run = a_run_with_a_log(storage)
+    with storage.open_file(storage.run_file(run, "run.log")) as f:
+        assert f.read() == b"line 1\n"
+
+
+def test_a_missing_file_is_file_not_found(storage):
+    run = a_run_with_a_log(storage)
+    with pytest.raises(FileNotFoundError):
+        storage.open_file(run / "results.csv")
+    with pytest.raises(FileNotFoundError):
+        storage.open_file(storage.root / "tenants" / "nobody" / "x")
+
+
+def test_a_file_swapped_for_a_link_after_the_check_is_refused(storage, tmp_path):
+    run = a_run_with_a_log(storage)
+    checked = storage.run_file(run, "run.log")
+    (tmp_path / "secret").write_text("secret")
+    (run / "run.log").unlink()
+    os.symlink(tmp_path / "secret", run / "run.log")
+    with pytest.raises(UnsafePath):
+        storage.open_file(checked)
+
+
+@pytest.mark.parametrize("hop", ["tenants", f"tenants/{WORKSPACE}/projects/p1",
+                                 f"tenants/{WORKSPACE}/projects/p1/results/s1/{RUN}"])
+def test_a_folder_swapped_for_a_link_after_the_check_is_refused(storage, tmp_path, hop):
+    import shutil
+
+    run = a_run_with_a_log(storage)
+    checked = storage.run_file(run, "run.log")
+    copy = tmp_path / "copy"
+    shutil.copytree(storage.root / hop, copy)
+    shutil.rmtree(storage.root / hop)
+    os.symlink(copy, storage.root / hop)
+    assert (run / "run.log").read_text() == "line 1\n"  # an ordinary open would follow the link
+    with pytest.raises(UnsafePath):
+        storage.open_file(checked)
+
+
+def test_only_a_regular_file_opens(storage):
+    run = a_run_with_a_log(storage)
+    (run / "results.csv").mkdir()
+    with pytest.raises(UnsafePath):
+        storage.open_file(run / "results.csv")
+
+
+def test_a_fifo_is_refused_without_waiting_for_a_writer(storage):
+    run = a_run_with_a_log(storage)
+    os.mkfifo(run / "results.csv")
+    with pytest.raises(UnsafePath):
+        storage.open_file(run / "results.csv")
+
+
+@pytest.mark.parametrize("path", ["/etc/passwd", "{root}/../outside", "{root}/tenants/../../outside"])
+def test_a_file_outside_the_root_is_refused(storage, tmp_path, path):
+    from pathlib import Path
+
+    storage.root.mkdir()
+    (tmp_path / "outside").write_text("x")
+    with pytest.raises(UnsafePath):
+        storage.open_file(Path(path.format(root=storage.root)))
+
+
+def test_a_folder_lists_its_entries_without_following_links(storage, tmp_path):
+    import stat
+
+    run = a_run_with_a_log(storage)
+    (tmp_path / "big").write_text("x" * 1000)
+    os.symlink(tmp_path / "big", run / "results.csv")
+    (run / "sub").mkdir()
+    found = storage.entries(run)
+    assert set(found) == {"run.log", "results.csv", "sub"}
+    assert stat.S_ISREG(found["run.log"].st_mode) and found["run.log"].st_size == 7
+    assert stat.S_ISLNK(found["results.csv"].st_mode)
+    assert stat.S_ISDIR(found["sub"].st_mode)
+
+
+def test_a_missing_folder_has_no_entries(storage):
+    assert storage.entries(storage.results_dir(WORKSPACE, "p1")) == {}
+
+
+def test_a_linked_folder_has_its_entries_refused(storage, tmp_path):
+    plant(storage.root / "tenants" / WORKSPACE, tmp_path / "outside")
+    with pytest.raises(UnsafePath):
+        storage.entries(storage.root / "tenants" / WORKSPACE / "projects")

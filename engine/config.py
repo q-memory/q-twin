@@ -32,6 +32,7 @@ class Settings:
     worker_slots: int
     worker_cores: int
     worker_heartbeat_s: int
+    worker_lost_s: int
     sentry_dsn: str = field(repr=False)
     sentry_environment: str
     git_commit: str
@@ -78,6 +79,7 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         worker_slots=at_least_one("QTWIN_WORKER_SLOTS", "1"),
         worker_cores=at_least_one("QTWIN_WORKER_CORES", "1"),
         worker_heartbeat_s=at_least_one("QTWIN_WORKER_HEARTBEAT_S", "10"),
+        worker_lost_s=at_least_one("QTWIN_WORKER_LOST_S", "60"),  # silent this long: the worker is lost
         sentry_dsn=get("SENTRY_DSN"),
         sentry_environment=get("SENTRY_ENVIRONMENT") or env,
         git_commit=get("QTWIN_GIT_COMMIT") or "unknown",  # written into the image when it is built
@@ -89,6 +91,9 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         errors.append("QTWIN_ENGINE_DATABASE_URL must be a PostgreSQL URL (postgresql+psycopg://...)")
     if not s.token:
         errors.append("QTWIN_ENGINE_TOKEN must be set: the service token web sends with every request")
+    if s.worker_heartbeat_s >= 1 and 1 <= s.worker_lost_s < 2 * s.worker_heartbeat_s:
+        errors.append(f"QTWIN_WORKER_LOST_S ({s.worker_lost_s}) must be at least twice QTWIN_WORKER_HEARTBEAT_S "
+                      f"({s.worker_heartbeat_s}), so a worker that misses one heartbeat is not lost")
 
     if production:
         if s.token and len(s.token) < TOKEN_MIN:

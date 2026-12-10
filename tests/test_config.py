@@ -39,7 +39,7 @@ def test_development_needs_only_a_database_url_and_a_token():
     assert s.token == "dev-only-token" and s.token_next is None
     assert s.data == Path("data") and s.sources_file is None
     assert s.host_mode == "public"
-    assert (s.worker_slots, s.worker_cores, s.worker_heartbeat_s) == (1, 1, 10)
+    assert (s.worker_slots, s.worker_cores, s.worker_heartbeat_s, s.worker_lost_s) == (1, 1, 10, 60)
     assert s.sentry_dsn == ""
 
 
@@ -82,9 +82,16 @@ def test_every_problem_is_listed_at_once():
         assert name in text
 
 
-@pytest.mark.parametrize("name", ["QTWIN_WORKER_SLOTS", "QTWIN_WORKER_CORES", "QTWIN_WORKER_HEARTBEAT_S"])
+@pytest.mark.parametrize("name", ["QTWIN_WORKER_SLOTS", "QTWIN_WORKER_CORES", "QTWIN_WORKER_HEARTBEAT_S",
+                                  "QTWIN_WORKER_LOST_S"])
 def test_worker_numbers_are_at_least_one(name):
     assert name in problems({**DEV, name: "0"})
+
+
+def test_a_worker_is_lost_only_after_missing_at_least_one_heartbeat():
+    assert load_settings({**DEV, "QTWIN_WORKER_HEARTBEAT_S": "30", "QTWIN_WORKER_LOST_S": "60"}).worker_lost_s == 60
+    text = problems({**DEV, "QTWIN_WORKER_HEARTBEAT_S": "30", "QTWIN_WORKER_LOST_S": "59"})
+    assert "QTWIN_WORKER_LOST_S" in text and "QTWIN_WORKER_HEARTBEAT_S" in text
 
 
 def test_production_starts_with_safe_values(tmp_path):

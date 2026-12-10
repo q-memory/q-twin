@@ -25,11 +25,25 @@ def dev_settings(**changes):
     return load_settings(env)
 
 
+def standin_database() -> sqlalchemy.Engine:
+    """A database that answers: SQLite in memory with empty `engine.job` and `engine.worker`, the tables health
+    counts. One connection, shared by the test client's threads."""
+    db = sqlalchemy.create_engine("sqlite://", poolclass=sqlalchemy.pool.StaticPool,
+                                  connect_args={"check_same_thread": False})
+    with db.connect() as connection:
+        connection.exec_driver_sql(f"ATTACH DATABASE ':memory:' AS {SCHEMA}")
+        connection.exec_driver_sql(f"CREATE TABLE {SCHEMA}.job (state TEXT, cancel_requested BOOLEAN)")
+        connection.exec_driver_sql(f"CREATE TABLE {SCHEMA}.worker "
+                                   "(id TEXT, state TEXT, job_id TEXT, heartbeat TIMESTAMP, since TIMESTAMP)")
+        connection.commit()
+    return db
+
+
 @pytest.fixture
 def app():
     """The engine with a database stand-in that answers, so tests that are not about the database can run."""
     app = create_app(dev_settings())
-    app.state.db = sqlalchemy.create_engine("sqlite://")
+    app.state.db = standin_database()
     return app
 
 

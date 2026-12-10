@@ -103,6 +103,7 @@ def test_get_adapter_builds_the_builtin(no_plugins):
     assert isinstance(a, PdkAdapter)
     assert a.name == "generic_specs"
     assert a.element("mmi") is None and a.heater("ps") is None and a.netlist(object()) is None
+    assert a.version == "pack values only"   # written into every result; names no library that is not a dependency
 
 
 def test_get_adapter_loads_a_plugin(dummy_plugin):

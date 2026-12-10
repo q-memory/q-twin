@@ -10,7 +10,9 @@ from engine.app import create_app
 
 # The calls of the contract that the engine does not serve yet. A call leaves this list in the task that
 # builds it; from phase W on the list is empty, except the two sources calls (after launch).
-NOT_BUILT = contract_tools.calls() - {("GET", "/v1/health")}
+NOT_BUILT = contract_tools.calls() - {("GET", "/v1/health"), ("GET", "/v1/workers")}
+NOT_BUILT -= {("GET", "/v1/projects"), ("POST", "/v1/projects"), ("GET", "/v1/projects/{project}"),
+              ("PATCH", "/v1/projects/{project}")}
 
 
 def served(app) -> set[tuple[str, str]]:
@@ -37,6 +39,11 @@ def test_the_error_answers_match_the_contract(client, auth):
     contract_tools.check("GET", "/v1/health", client.get("/v1/health"))  # 401
     down = TestClient(create_app(dev_settings()))
     contract_tools.check("GET", "/v1/health", down.get("/v1/health", headers=auth))  # 503
+
+
+def test_workers_match_the_contract(client, auth):
+    contract_tools.check("GET", "/v1/workers", client.get("/v1/workers", headers=auth))
+    contract_tools.check("GET", "/v1/workers", client.get("/v1/workers"))  # 401
 
 
 def test_an_answer_that_breaks_the_contract_is_caught():

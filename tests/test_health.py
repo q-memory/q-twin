@@ -1,6 +1,5 @@
 """GET /v1/health: what web's operator status reads."""
-import sqlalchemy
-from conftest import dev_settings
+from conftest import dev_settings, standin_database
 from fastapi.testclient import TestClient
 
 import engine
@@ -31,7 +30,7 @@ def test_health_answers_503_when_the_database_does_not_answer(auth):
 
 def test_the_commit_is_unknown_in_a_plain_checkout(auth):
     app = create_app(dev_settings(QTWIN_GIT_COMMIT=""))
-    app.state.db = sqlalchemy.create_engine("sqlite://")
+    app.state.db = standin_database()
     assert TestClient(app).get("/v1/health", headers=auth).json()["git_commit"] == "unknown"
 
 
