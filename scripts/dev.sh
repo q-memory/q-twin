@@ -6,28 +6,31 @@
 #
 # Steps:
 #   1. .venv with the engine and its tools (make install), if missing
-#   2. the local PostgreSQL container on 127.0.0.1:5433 (make db), if not running
-#   3. a database of its own for development, qtwin_dev (the tests empty the database `qtwin` on every run)
-#   4. .env from .env.example, pointed at qtwin_dev, if there is no .env (an existing .env is never changed)
-#   5. the migrations (make migrate)
-#   6. the example projects from QTWIN_EXAMPLES_DIR into the read-only workspace `_examples`
-#   7. with --run-examples: queue their studies
-#   8. the worker in the background, the engine in the foreground: http://127.0.0.1:8001/docs and /redoc
+#   2. the development database: container qtwin-dev-db on 127.0.0.1:5434 with the volume qtwin-dev-db, so
+#      projects and runs survive a restart (created if missing, started if stopped). The tests use their own
+#      throwaway container on 5433 (make db), which they empty on every run.
+#   3. .env from .env.example, pointed at qtwin-dev-db, with 4 worker slots, if there is no .env
+#      (an existing .env is never changed)
+#   4. the migrations (make migrate)
+#   5. the example projects from QTWIN_EXAMPLES_DIR into the read-only workspace `_examples`
+#   6. with --run-examples: queue their studies
+#   7. the worker in the background, the engine in the foreground: http://127.0.0.1:8001/docs and /redoc
 #      (Authorize with the QTWIN_ENGINE_TOKEN of .env). Ctrl-C stops both.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
 PORT=8001
-DB_CONTAINER=qtwin-test-db
-DEV_DB=qtwin_dev
-DEV_URL="postgresql+psycopg://qtwin:qtwin@localhost:5433/${DEV_DB}"
+DB_CONTAINER=qtwin-dev-db
+DB_PORT=5434
+DEV_URL="postgresql+psycopg://qtwin:qtwin@localhost:${DB_PORT}/qtwin"
+SLOTS=4
 
 RUN_EXAMPLES=0
 for arg in "$@"; do
   case "$arg" in
     --run-examples) RUN_EXAMPLES=1 ;;
-    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
     *) echo "unknown option: $arg (see --help)" >&2; exit 2 ;;
   esac
 done
@@ -42,11 +45,17 @@ fi
 step "1. Python environment"
 if [ -x .venv/bin/python ]; then echo "ok: .venv"; else make install; fi
 
-step "2. Database container"
+step "2. Development database (${DB_CONTAINER}, port ${DB_PORT})"
 if docker ps --format '{{.Names}}' | grep -qx "${DB_CONTAINER}"; then
   echo "ok: ${DB_CONTAINER} is running"
+elif docker ps -a --format '{{.Names}}' | grep -qx "${DB_CONTAINER}"; then
+  docker start "${DB_CONTAINER}" >/dev/null
+  echo "started ${DB_CONTAINER}"
 else
-  make db
+  docker run -d --name "${DB_CONTAINER}" --restart unless-stopped \
+    -e POSTGRES_USER=qtwin -e POSTGRES_PASSWORD=qtwin -e POSTGRES_DB=qtwin \
+    -p "127.0.0.1:${DB_PORT}:5432" -v "${DB_CONTAINER}:/var/lib/postgresql/data" postgres:16 >/dev/null
+  echo "created ${DB_CONTAINER} (volume ${DB_CONTAINER})"
 fi
 for _ in $(seq 1 30); do
   docker exec "${DB_CONTAINER}" pg_isready -U qtwin -q && break
@@ -54,20 +63,13 @@ for _ in $(seq 1 30); do
 done
 docker exec "${DB_CONTAINER}" pg_isready -U qtwin -q || { echo "the database did not start" >&2; exit 1; }
 
-step "3. Development database ${DEV_DB}"
-if docker exec "${DB_CONTAINER}" psql -U qtwin -d qtwin -tAc "SELECT 1 FROM pg_database WHERE datname='${DEV_DB}'" | grep -q 1; then
-  echo "ok: ${DEV_DB} exists"
-else
-  docker exec "${DB_CONTAINER}" psql -U qtwin -d qtwin -qc "CREATE DATABASE ${DEV_DB}"
-  echo "created ${DEV_DB}"
-fi
-
-step "4. Settings (.env)"
+step "3. Settings (.env)"
 if [ -f .env ]; then
   echo "ok: .env exists (left as it is)"
 else
-  sed "s#^QTWIN_ENGINE_DATABASE_URL=.*#QTWIN_ENGINE_DATABASE_URL=${DEV_URL}#" .env.example > .env
-  echo "created .env from .env.example, database ${DEV_DB}"
+  sed -e "s#^QTWIN_ENGINE_DATABASE_URL=.*#QTWIN_ENGINE_DATABASE_URL=${DEV_URL}#" \
+      -e "s#^QTWIN_WORKER_SLOTS=.*#QTWIN_WORKER_SLOTS=${SLOTS}#" .env.example > .env
+  echo "created .env from .env.example: database ${DB_CONTAINER}, ${SLOTS} worker slots"
 fi
 set -a
 # shellcheck disable=SC1091
@@ -75,18 +77,18 @@ set -a
 set +a
 mkdir -p "${QTWIN_DATA:-data}"
 
-step "5. Migrations"
+step "4. Migrations"
 .venv/bin/alembic upgrade head
 
-step "6. Example projects (${QTWIN_EXAMPLES_DIR:-fixtures/engine/examples})"
+step "5. Example projects (${QTWIN_EXAMPLES_DIR:-fixtures/engine/examples})"
 .venv/bin/python -m engine.examples load "${QTWIN_EXAMPLES_DIR:-fixtures/engine/examples}"
 
 if [ "${RUN_EXAMPLES}" = 1 ]; then
-  step "7. Queue the examples' studies"
+  step "6. Queue the examples' studies"
   .venv/bin/python -m engine.examples run
 fi
 
-step "8. Worker and engine"
+step "7. Worker and engine"
 .venv/bin/python -m engine.worker &
 WORKER=$!
 stop() {
