@@ -88,8 +88,8 @@ def restored(database, database_url, tmp_path):
                                "-d", make_url(database_url).database], capture_output=True, check=True).stdout
         backup = tmp_path / "backup"
         shutil.copytree(live.root, backup)
-        lost_files = next(row.run_id for row in database.connect().execute(sa.select(run.c.run_id, run.c.job_id))
-                          if row.job_id == "j-lost-files")
+        with database.connect() as connection:
+            lost_files = connection.execute(sa.select(run.c.run_id).where(run.c.job_id == "j-lost-files")).scalar_one()
         shutil.rmtree(Storage(backup).run_dir(A, "pa", "s0", lost_files))   # its folder is not in the copy
         write_run(Storage(backup), ORPHAN)       # a run made after the dump: files, and no row
     finally:
@@ -115,7 +115,8 @@ def restored(database, database_url, tmp_path):
 
 def test_the_engine_starts_from_a_backup(restored):
     db, url, storage, lost_files = restored["db"], restored["url"], restored["storage"], restored["lost_files"]
-    kept = next(r.run_id for r in db.connect().execute(sa.select(run.c.run_id, run.c.job_id)) if r.job_id == "j-kept")
+    with db.connect() as connection:
+        kept = connection.execute(sa.select(run.c.run_id).where(run.c.job_id == "j-kept")).scalar_one()
     running = job_of(db, "j-running")
     assert running.state == "running" and running.run_id, "the backup holds the job as running"
 

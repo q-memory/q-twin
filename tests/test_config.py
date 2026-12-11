@@ -135,7 +135,9 @@ def test_the_example_file_loads_in_development():
     assert s.env == "development"
 
 
-def test_the_example_file_is_refused_in_production():
+def test_the_example_file_is_refused_in_production(tmp_path, monkeypatch):
+    """In an empty folder, so a `./data` made by `scripts/dev.sh` in the repository does not hide the problem."""
+    monkeypatch.chdir(tmp_path)
     text = problems({**read_env_file(REPO / ".env.example"), "QTWIN_ENV": "production"})
     assert "QTWIN_ENGINE_TOKEN" in text and "QTWIN_DATA" in text
 
