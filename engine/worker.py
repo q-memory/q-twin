@@ -2,14 +2,17 @@
 
 Slots
     `QTWIN_WORKER_SLOTS` slots run in one process, each a thread that runs one job at a time. Each slot has a row
-    in `worker`, id `<host>-<pid>-<slot>` (slots from 1), inserted at start and deleted on a clean stop. A slot
-    is `busy` with its job's id from the claim to the end of the job, and `idle` with no job otherwise; `since`
-    is set to the database's `now()` at each change.
+    in `worker`, id `<host>-<pid>-<slot>` (slots from 1), inserted at start and deleted on a clean stop; a
+    worker that ends without its clean stop (killed, or its container replaced) leaves its rows, which another
+    worker's sweep deletes once they count as lost (below). A slot is `busy` with its job's id from the claim to
+    the end of the job, and `idle` with no job otherwise; `since` is set to the database's `now()` at each change.
 
 Heartbeat
     One more thread writes `heartbeat = now()` (the database's clock) on every slot's row each
-    `QTWIN_WORKER_HEARTBEAT_S`. It does nothing else, and a study runs in its own process, so a study cannot hold
-    it up. A worker that stops writing it is lost once `QTWIN_WORKER_LOST_S` has passed (`engine.worker_status`).
+    `QTWIN_WORKER_HEARTBEAT_S`, and puts back, `idle`, a row of its own that is missing (another worker's sweep
+    deleted it while this one was silent). It does nothing else, and a study runs in its own process, so a study
+    cannot hold it up. A worker that stops writing it is lost once `QTWIN_WORKER_LOST_S` has passed
+    (`engine.worker_status`).
 
 A job
     1. `claim` (J-03) in a transaction of its own, committed at once with the slot's row set `busy`; `claim`
@@ -65,7 +68,9 @@ Lost workers (J-05)
     or idle or busy with another job (a worker that started again under the same id, or an end that failed). It
     ends `failed`, `worker_lost` (`cancelled` when a cancel was asked), with one `usage_event`, and is not run
     again. Processes on this host whose working folder is the job's folder are killed with their group, its run
-    folders are removed, and a deleted project's or workspace's rows are purged.
+    folders are removed, and a deleted project's or workspace's rows are purged. Then the rows of the other
+    workers that are lost are deleted, so the operator's list shows the workers that are alive and those silent
+    for less than `QTWIN_WORKER_LOST_S`.
 
 Stopping
     SIGTERM or SIGINT stops the worker cleanly: no slot claims again; a running study's group gets SIGTERM, then
@@ -397,9 +402,16 @@ class Worker:
             log.info("worker_stopped", workers=self.ids)
 
     def beat(self) -> None:
-        """One heartbeat on every slot's row, by the database's clock."""
+        """One heartbeat on every slot's row, by the database's clock. A row that another worker's sweep removed
+        while this one was silent past the limit (paused, or the database unreachable) is put back, `idle`: a job
+        it then claims is held by a live row, as any other."""
         with self.db.begin() as connection:
-            connection.execute(worker.update().where(worker.c.id.in_(self.ids)).values(heartbeat=sa.func.now()))
+            beaten = connection.execute(worker.update().where(worker.c.id.in_(self.ids))
+                                        .values(heartbeat=sa.func.now())).rowcount
+            if self._registered and beaten < len(self.ids):
+                connection.execute(pg_insert(worker).values([{"id": wid, "state": "idle", "job_id": None}
+                                                             for wid in self.ids]).on_conflict_do_nothing())
+                log.warning("worker_rows_restored", workers=self.ids)
 
     def _heartbeat_loop(self) -> None:
         while not self._beat_stop.wait(self.settings.worker_heartbeat_s):
@@ -420,8 +432,10 @@ class Worker:
     def sweep(self) -> list[str]:
         """End every `running` job that no live worker row is `busy` with (J-05): `failed`, `worker_lost`, or
         `cancelled` when a cancel was asked; one `usage_event` each. Then kill what such a job left running on this
-        host, remove its run folders (J-07), and purge a deleted project's or workspace's rows. The ended job ids,
-        in order."""
+        host, remove its run folders (J-07), and purge a deleted project's or workspace's rows. Last, delete the
+        rows of the other workers that are not alive (killed, or their container replaced, without the clean stop
+        that deletes them): a lost worker's row holds no job by the test above, so only the list changes. The ended
+        job ids, in order."""
         held = sa.exists().where(worker.c.id == job.c.worker_id, worker.c.state == "busy",
                                  worker.c.job_id == job.c.id, worker_status.alive(self.settings.worker_lost_s))
         with self.db.begin() as connection:
@@ -456,6 +470,12 @@ class Worker:
                     self.storage, row.tenant, row.project, row.study, row.run_id, row.corner))
         for tenant in sorted(purge):
             deletion.purge_tenant(self.db, self.storage, tenant)
+        with self.db.begin() as connection:
+            gone = connection.execute(worker.delete().where(~worker_status.alive(self.settings.worker_lost_s),
+                                                            worker.c.id.not_in(self.ids))
+                                      .returning(worker.c.id)).scalars().all()
+        if gone:
+            log.info("worker_rows_removed", workers=sorted(gone))
         return [row.id for row in lost]
 
     def _slot_loop(self, slot: int) -> None:

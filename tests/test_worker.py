@@ -20,7 +20,7 @@ import pytest
 import sqlalchemy as sa
 from conftest import dev_settings
 
-from engine import deletion, readers, run_index
+from engine import deletion, readers, run_index, worker_status
 from engine.storage import Storage
 from engine.tables import job, pack_version, project, run, usage_event, worker
 from engine.worker import (
@@ -248,6 +248,42 @@ def test_a_row_left_by_an_earlier_process_with_the_same_id_is_taken_over(db, wor
     w.start()
     row = worker_rows(db)["testhost-4242-1"]
     assert row.state == "idle" and row.job_id is None
+
+
+def test_the_rows_of_a_worker_that_ended_without_its_clean_stop_are_removed_once_it_counts_as_lost(db, workers):
+    """BUG-B03: a release replaces the worker's container; when the old worker is killed instead of stopping
+    cleanly, its rows stay. A live worker's sweep removes every row not heard from within QTWIN_WORKER_LOST_S
+    (2 s here), the same test that makes it lost; the list then shows only the live worker's rows."""
+    old = workers(slots=3, host="oldhost")
+    old.register()                   # killed: no heartbeat, and no clean stop ever deletes its rows
+    new = workers(slots=3, host="newhost")
+    new.start()
+    assert sorted(worker_rows(db)) == sorted(old.ids + new.ids)    # silent for less than the limit: kept
+    wait_for(lambda: sorted(worker_rows(db)) == new.ids, "the killed worker's rows to be removed", timeout=10)
+    with db.connect() as connection:
+        assert [w["id"] for w in worker_status.listing(connection)] == new.ids
+        assert worker_status.alive_count(connection, 2) == 3
+
+
+def test_a_sweep_leaves_its_own_rows_and_a_worker_puts_back_rows_removed_while_it_was_silent(db, workers):
+    """A worker that was paused past the limit may find its rows removed by another worker's sweep: its next
+    heartbeat puts them back, idle, so a job it claims later is held by a live row and not swept as lost."""
+    w = workers(slots=2)
+    w.register()
+    make_lost(db, "testhost-4242-1")
+    make_lost(db, "testhost-4242-2")
+    assert w.sweep() == []
+    assert sorted(worker_rows(db)) == w.ids                         # its own rows are its own business
+    workers(pid=4343).sweep()
+    assert worker_rows(db) == {}                                     # another worker's sweep removed them
+    w.beat()
+    rows = worker_rows(db)
+    assert sorted(rows) == w.ids
+    assert all(row.state == "idle" and row.job_id is None for row in rows.values())
+    with db.connect() as connection:
+        assert worker_status.alive_count(connection, 2) == 2
+    workers(pid=4444).beat()                                         # never registered: puts nothing in
+    assert sorted(worker_rows(db)) == w.ids
 
 
 def test_the_heartbeat_goes_on_while_a_study_runs(db, workers, storage):
