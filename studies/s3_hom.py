@@ -325,6 +325,13 @@ def _report(pack, adapter, inp, corner, n, vis, split, v_raw_chips, rates, param
         "",
         "## Method",
         "",
+        ('This study calibrates many virtual chips as the calibration study does, sets each one to split '
+         'two photons evenly, and works out the two-photon interference your bench would see with your '
+         'source, chip loss and detectors. It passes when at least 90 % of the chips meet your visibility '
+         'gate, is at risk from 50 %, and fails below that.'),
+        "",
+        "### Step by step",
+        "",
         (f"1. For each of {n} seeds, draw and calibrate the chip as S-2 does. Program the target \"50:50 on modes 0 and 1, straight through "
         "elsewhere\" with the calibrated model."),
         ("2. Apply the powers to the chip as it is and take its transfer matrix. Port coupling scales every coincidence term alike, so it does "

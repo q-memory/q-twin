@@ -28,6 +28,7 @@ one more file in :data:`KEYS` (``gates.yaml``, path ``gates[].quantity``) and a 
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -455,6 +456,100 @@ def readiness(pack: Pack) -> dict[str, Readiness]:
 def not_loaded() -> dict[str, dict[str, Any]]:
     """The ``studies`` entry of ``POST /v1/packs/validate`` for a pack that does not load: ready for nothing."""
     return {s.id: {"ready": False, "missing": []} for s in STUDIES}
+
+
+# --------------------------------------------------------------------------- estimates (BUG-B01)
+
+#: Seconds of one corner of a study, on the reference machine (a laptop) with one core per run, as the worker starts
+#: it: ``{modes: (fixed_s, per_seed_s, how)}``, ``how`` "measured" or "extrapolated". Measured 2026-12-11 (BUG-B01,
+#: after the crosstalk fix), nominal corner: demo-mesh-6 and demo-mesh-16 with 2 and 4 seeds, and a scratch copy of
+#: demo-mesh-16 set to 32 modes (S-2 with 2 and 4 seeds; S-1, S-3, S-4 and S-5 with 2). per_seed_s is the difference
+#: over 2 seeds and fixed_s what is left of the 2-seed run, at least 1 s; with a 2-seed run only, fixed_s is the
+#: 16-mode one and per_seed_s the rest. Where 2 and 4 seeds took the same time to 0.1 s, per_seed_s is that
+#: resolution's bound, 0.05 s. S-7 at 32 modes did not finish 2 seeds in 120 s, so its per_seed_s is the least that
+#: stopped run proves ((120.1 s − fixed) / 2); the power law from 6 and 16 modes gives only 38.5 s, which
+#: that run disproves. Rough on purpose: the answer it serves is "well under the limit", "near it" or "over it";
+#: every number is rounded up, because an estimate too low hides the warning. S-1 ignores its seeds; S-8 reads
+#: finished runs, and its time follows the number of packs it compares, not a size, so it has none.
+ESTIMATES: dict[str, dict[int, tuple[float, float, str]]] = {
+    "S-1": {6: (1.8, 0.0, "measured"), 16: (1.8, 0.0, "measured"), 32: (1.8, 0.0, "measured")},
+    "S-2": {6: (2.0, 0.35, "measured"), 16: (1.5, 2.6, "measured"), 32: (1.0, 10.65, "measured")},
+    "S-3": {6: (1.1, 0.05, "measured"), 16: (1.1, 0.05, "measured"), 32: (1.1, 0.2, "measured")},
+    "S-4": {6: (1.1, 0.05, "measured"), 16: (1.1, 0.05, "measured"), 32: (1.1, 0.15, "measured")},
+    "S-5": {6: (1.5, 2.75, "measured"), 16: (2.8, 11.8, "measured"), 32: (2.8, 54.25, "measured")},
+    "S-7": {6: (1.3, 2.5, "measured"), 16: (1.0, 12.7, "measured"), 32: (1.0, 59.55, "extrapolated")},
+}
+#: The studies whose seeds a process pool spreads over a run's cores (``studies._chip.run_chips``).
+POOLED = ("S-2", "S-3", "S-4", "S-5", "S-7")
+
+
+def _cells(modes: int) -> int:
+    return modes * (modes - 1) // 2
+
+
+def _power_law(m: int, lo: tuple[int, float], hi: tuple[int, float]) -> float:
+    """per_seed_s at ``m`` modes on the power law in cells through ``lo`` and ``hi`` (modes, per_seed_s); linear
+    where one of them is 0."""
+    (m_lo, p_lo), (m_hi, p_hi) = lo, hi
+    t = (math.log(_cells(m)) - math.log(_cells(m_lo))) / (math.log(_cells(m_hi)) - math.log(_cells(m_lo)))
+    if p_lo > 0 and p_hi > 0:
+        return math.exp(math.log(p_lo) + t * (math.log(p_hi) - math.log(p_lo)))
+    return max(0.0, p_lo + t * (p_hi - p_lo))
+
+
+def _constants(study_id: str, modes: Any) -> tuple[float, float] | None:
+    """(fixed_s, per_seed_s) of one corner at ``modes`` on the reference machine, not rounded; None without."""
+    table = ESTIMATES.get(study_id)
+    if not table or not isinstance(modes, int) or isinstance(modes, bool) or modes < 2:
+        return None
+    sizes = sorted(table)
+    if modes <= sizes[0]:
+        return table[sizes[0]][:2]
+    if modes in table:
+        return table[modes][:2]
+    if modes < sizes[-1]:
+        lo = max(size for size in sizes if size < modes)
+        hi = min(size for size in sizes if size > modes)
+        t = (math.log(_cells(modes)) - math.log(_cells(lo))) / (math.log(_cells(hi)) - math.log(_cells(lo)))
+        fixed_s = table[lo][0] + t * (table[hi][0] - table[lo][0])
+        return fixed_s, _power_law(modes, (lo, table[lo][1]), (hi, table[hi][1]))
+    # above the table: the power law of the two largest measured sizes, up to twice the largest measured
+    measured = sorted(size for size, row in table.items() if row[2] == "measured")
+    if modes > sizes[-1] and len(measured) >= 2 and measured[-1] == sizes[-1] and modes <= 2 * measured[-1]:
+        lo, hi = measured[-2], measured[-1]
+        return table[hi][0], _power_law(modes, (lo, table[lo][1]), (hi, table[hi][1]))
+    return None
+
+
+def _up(value: float, places: int) -> float:
+    """Rounded up to ``places`` decimals (a float's last-bit noise is not rounded up)."""
+    scale = 10 ** places
+    return math.ceil(round(value * scale, 6)) / scale
+
+
+def estimate(study_id: str, modes: Any, *, cores: int = 1, host_factor: float = 1.0) -> dict[str, float] | None:
+    """``{fixed_s, per_seed_s}`` of one corner of ``study_id`` on a design of ``modes`` modes, on this engine: the
+    table's constants (:data:`ESTIMATES`) times ``host_factor``, the per-seed part shared by ``cores`` for a pooled
+    study, rounded up. Between two sizes of the table: fixed_s linear and per_seed_s a power law in the number of
+    cells; below the smallest, the smallest's (a smaller mesh takes less); above the table, the power law of the two
+    largest measured sizes up to twice the largest measured; beyond that, or with no constants, None."""
+    found = _constants(study_id, modes)
+    if found is None:
+        return None
+    fixed_s, per_seed_s = found
+    if study_id in POOLED and cores > 1:
+        per_seed_s /= cores
+    return {"fixed_s": _up(fixed_s * host_factor, 1), "per_seed_s": _up(per_seed_s * host_factor, 2)}
+
+
+def job_seconds(study_id: str, modes: Any, seeds: int, corner: str, *, cores: int = 1,
+                host_factor: float = 1.0) -> float | None:
+    """The estimate of one job: fixed_s + per_seed_s × seeds, three times for the corner `all`; None without one."""
+    found = estimate(study_id, modes, cores=cores, host_factor=host_factor)
+    if found is None:
+        return None
+    one = found["fixed_s"] + found["per_seed_s"] * seeds
+    return _up(3 * one if corner == "all" else one, 1)
 
 
 # --------------------------------------------------------------------------- the answer

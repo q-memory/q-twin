@@ -288,8 +288,10 @@ def create_job(body: NewJob, request: Request) -> dict[str, Any]:
     with _db(request).begin() as connection:
         _lock_projects(connection, tenant, {project_id for project_id, _ in packs})
         validates = [_validate(connection, tenant, project_id, n) for project_id, n in packs]
+        modes = {}
         for project_id, n in packs:
-            if _modes(connection, tenant, project_id, n) > settings.max_modes:
+            modes[project_id, n] = _modes(connection, tenant, project_id, n)
+            if modes[project_id, n] > settings.max_modes:
                 raise _bad("pack_version", f"the pack of {project_id} version {n} has more modes than this "
                                            f"engine's ceiling of {settings.max_modes}")
         _check_open_jobs(connection, tenant, settings)
@@ -301,7 +303,10 @@ def create_job(body: NewJob, request: Request) -> dict[str, Any]:
             insert(job).values(id=job_id, tenant=tenant, project=body.project, pack_version=body.pack_version,
                                idempotency_key=body.idempotency_key, study=study.id, corner=body.corner,
                                seeds=body.seeds, options=body.options, limits={"run_max_s": body.limits.run_max_s},
-                               compare=sa.null() if compare is None else compare)
+                               compare=sa.null() if compare is None else compare,
+                               estimate_s=registry.job_seconds(study.id, modes[body.project, body.pack_version],
+                                                               body.seeds, body.corner, cores=settings.worker_cores,
+                                                               host_factor=settings.host_factor))
             .on_conflict_do_nothing(constraint="job_key").returning(job.c.id)).scalar()
         if made is None:
             first = _first_answer(connection, tenant, body.idempotency_key)

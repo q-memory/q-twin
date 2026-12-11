@@ -11,6 +11,7 @@ import jsonschema
 import pytest
 
 CONTRACT = contract_tools.CONTRACT
+REPO = __import__("pathlib").Path(__file__).resolve().parent.parent
 #: Web's client method of each call (the reference fake engine's method names).
 METHOD_NAMES = {
     ("GET", "/v1/health"): "health",
@@ -53,9 +54,18 @@ def params(method: str, path: str) -> list[str]:
     return [p["name"] for p in named]
 
 
-def test_the_version_is_1_2_0():
-    """1.2.0 (G-07): the 413 answer, `TooLarge`, on every call that takes a body."""
-    assert CONTRACT["info"]["version"] == "1.2.0"
+def test_the_version_is_1_3_0():
+    """1.2.0 (G-07): the 413 answer, `TooLarge`, on every call that takes a body. 1.3.0 (BUG-B01, BUG-B02): a study's
+    optional `estimate` in `Validate`; a report's `### Step by step` sub-section."""
+    assert CONTRACT["info"]["version"] == "1.3.0"
+
+
+def test_a_study_s_estimate_is_optional_and_holds_two_numbers():
+    entry = CONTRACT["components"]["schemas"]["Validate"]["properties"]["studies"]["additionalProperties"]
+    assert entry["required"] == ["ready", "missing"]
+    estimate = entry["properties"]["estimate"]
+    assert estimate["required"] == ["fixed_s", "per_seed_s"] and estimate["additionalProperties"] is False
+    assert "1.3.0" in (REPO / "contract" / "CHANGES.md").read_text()
 
 
 @pytest.mark.parametrize("call", CALLS)

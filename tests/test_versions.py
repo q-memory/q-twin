@@ -118,7 +118,10 @@ def test_the_whole_validate_answer_is_stored_with_the_studies(client, database):
     p = new_project(client)
     save(client, p, "k-v1", texts("tiny-mesh-4"))
     [row] = stored(database, p)
-    assert row.validate == validated(client, texts("tiny-mesh-4"))
+    served = validated(client, texts("tiny-mesh-4"))
+    # stored without the time estimates, which are worked out when an answer is served (BUG-B01)
+    served["studies"] = {sid: {k: v for k, v in e.items() if k != "estimate"} for sid, e in served["studies"].items()}
+    assert row.validate == served
     assert row.validate["studies"]["S-1"]["ready"] is False and row.validate["studies"]["S-1"]["missing"]
 
 

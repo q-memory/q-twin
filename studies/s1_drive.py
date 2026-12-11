@@ -345,6 +345,13 @@ def _report(pack, corner, inp, cols, modes, n_mzi, n_long, rows, total, transmis
         "",
         "## Method",
         "",
+        ('This study adds up the light lost along the longest route through your mesh, from the losses your '
+         'pack gives, and checks whether your heaters and driver can reach the phase range your gates ask '
+         'for. A value that must stay under a limit passes with more than 5 % to spare, is at risk within 5 '
+         '% of the limit, and fails above it.'),
+        "",
+        "### Step by step",
+        "",
         f"1. Trace every route through the {len(cols)} columns of `design.yaml`; light leaving an MZI may take either mode. The longest route passes {n_long} MZIs.",
         ("2. Sum the loss along that route: two facets, propagation over the path length, two MMI couplers per MZI, pigtails. Arm propagation inside an MZI is in the path-length term."
          if per_mzi is not None else

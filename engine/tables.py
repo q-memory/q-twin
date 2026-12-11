@@ -93,6 +93,8 @@ job = sa.Table(
     sa.Column("reason", sa.String(16)),
     sa.Column("log_tail", sa.Text),
     sa.Column("run_s", sa.Integer),
+    # What the engine estimated when the job was queued, in seconds (BUG-B01); null without constants for it.
+    sa.Column("estimate_s", sa.Float),
     # S-8 only: the other packs it compares, [{project, version}], all of the job's tenant (D-B-5). Null otherwise.
     sa.Column("compare", JSONB),
     sa.Column("first_position", sa.Integer),          # what the create call answered; a repeated key returns it

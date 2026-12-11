@@ -541,6 +541,13 @@ def _report(pack, adapter, inp, corner, n, curves, arr, settle_ms, bench, params
         "",
         "## Method",
         "",
+        ('This study calibrates many virtual chips, lets their heater phases drift for an hour and switches '
+         'each chip from one setting to the next, to find how soon it needs recalibrating and how fast it '
+         'settles after a change. It passes when at least 90 % of the chips meet your gates, is at risk '
+         'from 50 %, and fails below that.'),
+        "",
+        "### Step by step",
+        "",
         (f"1. For each of {n} seeds, draw and calibrate the chip exactly as S-2 does, then set the {params['targets']} Haar-random targets "
         f"(seed {TARGET_SEED})."),
         f"2. Drift: hold the drive, let each heater's phase move for {MINUTES} minutes, read the power matrices every minute and score ε_A and ε_B.",

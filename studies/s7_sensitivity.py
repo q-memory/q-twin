@@ -398,6 +398,12 @@ def _report(pack, adapter, inp, corner, effects, ranked, params, thr, lines, dri
         "",
         "## Method",
         "",
+        ("This study moves your pack's inputs one at a time to a low and a high value and ranks them by how "
+         'much each one moves the results your gates judge. It judges no gate of its own, so its verdict is '
+         'N/A: the ranking shows which inputs matter most.'),
+        "",
+        "### Step by step",
+        "",
         "1. Nominal: every input at the pack value. Then one input at a time at a low and a high value (ranges in the table below).",
         (f"2. Chip inputs re-run the chips: S-2 calibration and programming (mean ε_A), ε_A after {DRIFT_MINUTES} min of linear drift, and the "
         "worst switch to the calibration gate's max line. Drift rate and τ scale results of the nominal chips; loss inputs change only the "

@@ -64,8 +64,10 @@ def test_a_good_pack_is_ok_with_its_evidence_and_studies(auth_client):
     assert set(answer) == {"ok", "errors", "warnings", "evidence", "worst_label", "studies"}
     assert answer["ok"] is True and answer["errors"] == [] and answer["warnings"] == []
     pack = load_pack_texts(good()).pack
-    assert answer["studies"] == {sid: r.as_dict() for sid, r in registry.readiness(pack).items()}
-    assert answer["studies"]["S-1"] == {"ready": True, "missing": []}
+    # each entry is the readiness, with the study's time estimate beside it where the registry has one (BUG-B01)
+    without = {sid: {k: v for k, v in entry.items() if k != "estimate"} for sid, entry in answer["studies"].items()}
+    assert without == {sid: r.as_dict() for sid, r in registry.readiness(pack).items()}
+    assert answer["studies"]["S-1"] == {"ready": True, "missing": [], "estimate": registry.estimate("S-1", 4)}
     assert answer["studies"]["S-6"]["ready"] is False                     # not available yet (D-B-4)
 
 

@@ -67,15 +67,47 @@ def phases_from_power(p: np.ndarray, phi0: np.ndarray, p_pi: np.ndarray, x: np.n
     return phi0 + np.pi / p_pi * (p @ x.T)
 
 
+#: The last crosstalk matrix factored in this process, as (a copy of the matrix, its LU factor). A study works on one
+#: chip at a time in each process, so one entry is enough; a matrix that differs in any element is factored again.
+_FACTORED: list[tuple[np.ndarray, tuple[np.ndarray, np.ndarray]]] = []
+
+
+def _factor(x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    if _FACTORED:
+        kept, factor = _FACTORED[0]
+        if kept.shape == x.shape and kept.dtype == x.dtype and np.array_equal(kept, x):
+            return factor
+    import scipy.linalg  # here, not at the top: only the studies need it
+
+    factor = scipy.linalg.lu_factor(x, check_finite=False)
+    _FACTORED[:] = [(np.array(x, copy=True), factor)]
+    return factor
+
+
+def _lu_solve(factor: tuple[np.ndarray, np.ndarray], b: np.ndarray) -> np.ndarray:
+    import scipy.linalg
+
+    return scipy.linalg.lu_solve(factor, b, check_finite=False)
+
+
+def forget_factor() -> None:
+    """Drop the kept factor (tests)."""
+    _FACTORED.clear()
+
+
 def power_for_phases(phases: np.ndarray, phi0: np.ndarray, p_pi: np.ndarray, x: np.ndarray, rounds: int = 50) -> np.ndarray:
     """Non-negative powers giving ``phases`` mod 2π through crosstalk ``x``.
 
     Solves X P = Pπ/π · (φ − φ0) and, where a power comes out negative, adds 2π to that
     heater's target and solves again: the 2π freedom the procedure uses to stay at P ≥ 0.
+    X is factored once (LU, the same LAPACK steps ``np.linalg.solve`` takes, so the powers are the
+    same to the last bit) and the factor kept for the next call with an equal matrix: one chip's
+    targets and rounds share it (BUG-B01).
     """
     want = np.mod(phases - phi0, 2 * np.pi)
+    factor = _factor(x)
     for _ in range(rounds):
-        p = np.linalg.solve(x, want * p_pi / np.pi)
+        p = _lu_solve(factor, want * p_pi / np.pi)
         neg = p < 0
         if not neg.any():
             return p

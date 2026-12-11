@@ -9,6 +9,11 @@ whose `details` name the file. The answer is what a saved version stores as its 
 read again before a job is queued (J-02).
 
 It names no tenant and reads no database.
+
+Each study's entry may carry `estimate: {fixed_s, per_seed_s}` (BUG-B01, contract 1.3.0): seconds for one corner on
+this engine = fixed_s + per_seed_s × seeds, from the registry's measured constants, this engine's cores per run
+and its host factor. It is added when an answer is served (`with_estimates`), never stored with a version, so a new
+constant or setting applies at once.
 """
 from __future__ import annotations
 
@@ -16,7 +21,8 @@ from collections import Counter
 from collections.abc import Iterable
 from typing import Any
 
-from fastapi import APIRouter
+import yaml
+from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
 from engine.errors import EngineError
@@ -74,6 +80,26 @@ def validate_files(files: Any) -> dict[str, Any]:
             "worst_label": worst, "studies": studies}
 
 
+def modes_of(files: Any) -> int | None:
+    """The modes a pack's `design` text names, or None (the loader names what is wrong with it)."""
+    try:
+        modes = yaml.safe_load((files or {}).get("design", "")).get("modes")
+    except (yaml.YAMLError, AttributeError, TypeError):
+        return None
+    return modes if isinstance(modes, int) and not isinstance(modes, bool) else None
+
+
+def with_estimates(answer: dict[str, Any], files: Any, settings: Any) -> dict[str, Any]:
+    """A copy of a validate answer with each study's estimate for this engine, where the registry has one; a pack
+    that does not load gets none. The answer given is not changed (a version stores it as it is)."""
+    modes = modes_of(files) if answer.get("ok") else None
+    studies = {}
+    for sid, entry in answer.get("studies", {}).items():
+        found = registry.estimate(sid, modes, cores=settings.worker_cores, host_factor=settings.host_factor)
+        studies[sid] = {**entry, "estimate": found} if found is not None else dict(entry)
+    return {**answer, "studies": studies}
+
+
 @router.post("/packs/validate")
-def validate(body: Texts) -> dict:
-    return validate_files(body.files)
+def validate(body: Texts, request: Request) -> dict:
+    return with_estimates(validate_files(body.files), body.files, request.app.state.settings)

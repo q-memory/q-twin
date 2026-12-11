@@ -275,6 +275,20 @@ def use_sandbox(settings: Settings) -> bool:
     return True
 
 
+#: A finished job whose time is this many times over or under its estimate writes one log line (BUG-B01).
+ESTIMATE_OFF = 2.0
+
+
+def note_estimate(job_id: str, study: str, estimate_s: float | None, run_s: int | None) -> None:
+    """One `estimate_off` warning when a finished job's time is more than `ESTIMATE_OFF` times over or under the
+    estimate it was queued with (`job.estimate_s`); nothing without one. A job stopped at its time limit counts with
+    the limit as its time, which is then the least it needed. The constants are refitted from these lines."""
+    if not estimate_s or run_s is None:
+        return
+    if run_s > ESTIMATE_OFF * estimate_s or run_s < estimate_s / ESTIMATE_OFF:
+        log.warning("estimate_off", job=job_id, study=study, estimate_s=estimate_s, run_s=run_s)
+
+
 def study_command(head: Sequence[str], args: Sequence[str], *, write: Sequence[Path], read: Sequence[Path] = (),
                   sandbox_on: bool = True) -> list[str]:
     """A study's whole command: `nice -n 10`, then the sandbox's launcher (when `sandbox_on`) with the folders the
@@ -753,6 +767,8 @@ class Worker:
                                                                job_id=claimed.id, run_s=ended.run_s))
                 log.info("job_ended", job=claimed.id, state=ended.state, reason=values["reason"],
                          run_s=ended.run_s)
+                if ended.state == "done" or values["reason"] == "time_limit":
+                    note_estimate(claimed.id, claimed.study, getattr(claimed, "estimate_s", None), ended.run_s)
                 # A job that is not `done` writes no run (cancelled, stopped at its time limit, failed): its
                 # folders go, so an index rebuilt from the files never shows them.
                 discard = ended.state != "done"

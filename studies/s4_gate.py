@@ -343,6 +343,12 @@ def _report(pack, adapter, inp, corner, n, rows, fid, fid_meas, succ, rates, par
         "",
         "## Method",
         "",
+        ('This study calibrates many virtual chips, sets each one to a two-photon controlled-NOT gate, and '
+         'works out how often each input gives the right output with your source and detectors. It passes '
+         'when at least 90 % of the chips meet your gate, is at risk from 50 %, and fails below that.'),
+        "",
+        "### Step by step",
+        "",
         (f"1. For each of {n} seeds, draw and calibrate the chip as S-2 does; program the 6 × 6 CNOT unitary with the calibrated model "
          f"({gate_modes_text(params['modes'])})."),
         ("2. A CZ only changes a phase, so its own truth table is the identity whatever the phase; the CNOT form (a 50:50 splitter on the target "

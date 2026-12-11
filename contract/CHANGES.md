@@ -1,5 +1,10 @@
 # Contract changes
 
+## 1.2.0 → 1.3.0 (2026-12-11, BUG-B01, BUG-B02)
+
+- `Validate.studies.<id>` may carry **`estimate: {fixed_s, per_seed_s}`**: seconds for one corner on this engine = `fixed_s + per_seed_s × seeds` (the corner `all` three times); rough on purpose; absent when the engine has no constants for that study and size. In every answer that holds a `Validate`: `validate`, `save_version` (201 and 200) and `get_version`. Optional; a client of 1.2.0 keeps working.
+- `Run.report_md` (no schema change): a report's `## Method` opens with a short plain summary and may hold a `### Step by step` sub-section, from that line to the next `## ` heading, which a client may leave out (BUG-B02); reports written before 1.3.0 have neither.
+
 ## 1.1.0 → 1.2.0 (2026-12-11, G-07)
 
 - New answer **413 `too_large`** (response `TooLarge`) on every call that takes a body: `create_project`, `rename_project`, `save_version`, `validate`, `create_job`, `cancel_job`. The engine refuses a request body over 10 MiB before reading it, from its `Content-Length`, or, sent without one, as soon as more than 10 MiB has arrived. No valid request is that large: six pack texts of 256 kB and a form state of 256 kB, each JSON-escaped at the worst, come to about 9.3 MiB.

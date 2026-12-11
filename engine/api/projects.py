@@ -26,7 +26,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.dialects.postgresql import distinct_on, insert
 
 from engine.api import examples
-from engine.api.packs import validate_files
+from engine.api.packs import validate_files, with_estimates
 from engine.errors import EngineError
 from engine.scope import get_one, scoped
 from engine.tables import pack_version, run
@@ -196,10 +196,10 @@ def rename_project(project: str, body: Rename, request: Request) -> dict:
 
 def _version_by_key(connection: sa.Connection, tenant: str, key: str) -> dict | None:
     """The first answer of a save with this key, under any of the tenant's projects that is not deleted."""
-    statement = (sa.select(pack_version.c.n, pack_version.c.validate).select_from(projects.join(pack_version))
-                 .where(pack_version.c.idempotency_key == key))
+    statement = (sa.select(pack_version.c.n, pack_version.c.validate, pack_version.c.files)
+                 .select_from(projects.join(pack_version)).where(pack_version.c.idempotency_key == key))
     row = connection.execute(scoped(statement, tenant)).first()
-    return {"n": row.n, "validate": row.validate} if row is not None else None
+    return {"n": row.n, "validate": row.validate, "files": row.files} if row is not None else None
 
 
 def _check_form_state(form_state: dict | None) -> None:
@@ -215,7 +215,8 @@ def get_version(project: str, n: VersionNumber, tenant: TenantQuery, request: Re
                  .where(projects.c.id == project, pack_version.c.n == n))
     with _db(request).connect() as connection:
         row = get_one(connection, statement, tenant)
-    return {"n": row.n, "files": row.files, "form_state": row.form_state, "validate": row.validate,
+    return {"n": row.n, "files": row.files, "form_state": row.form_state,
+            "validate": with_estimates(row.validate, row.files, request.app.state.settings),
             "created": _time(row.created)}
 
 
@@ -230,21 +231,22 @@ def save_version(project: str, body: NewVersion, request: Request, response: Res
     with _db(request).connect() as connection:
         get_one(connection, sa.select(projects.c.id).where(projects.c.id == project), tenant)
         first = _version_by_key(connection, tenant, body.idempotency_key)
+    settings = request.app.state.settings
     if first is not None:
-        return first
+        return {"n": first["n"], "validate": with_estimates(first["validate"], first["files"], settings)}
     _check_form_state(body.form_state)
     answer = validate_files(body.files)
     if not answer["ok"]:
         response.status_code = 200
-        return {"saved": False, "validate": answer}
+        return {"saved": False, "validate": with_estimates(answer, body.files, settings)}
     with _db(request).begin() as connection:
         lock_project(connection, tenant, project)
         first = _version_by_key(connection, tenant, body.idempotency_key)    # a save with this key that just ended
         if first is not None:
-            return first
+            return {"n": first["n"], "validate": with_estimates(first["validate"], first["files"], settings)}
         n = add_version(connection, tenant, project, body.files, answer, form_state=body.form_state,
                         key=body.idempotency_key)
-    return {"n": n, "validate": answer}
+    return {"n": n, "validate": with_estimates(answer, body.files, settings)}
 
 
 def lock_project(connection: sa.Connection, tenant: str, project_id: str) -> sa.Row:

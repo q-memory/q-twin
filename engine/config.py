@@ -6,6 +6,7 @@ together, and in production it refuses values that are unsafe.
 """
 from __future__ import annotations
 
+import math
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -40,6 +41,7 @@ class Settings:
     max_jobs: int
     max_modes: int
     sandbox: str
+    host_factor: float
     sentry_dsn: str = field(repr=False)
     sentry_environment: str
     git_commit: str
@@ -74,6 +76,16 @@ def load_settings(environ: Mapping[str, str] | None = None, *, token: bool = Tru
             errors.append(f"{name} must be a whole number of at least 1, not {value!r}")
         return number
 
+    def positive(name: str, default: str) -> float:
+        value = get(name, default)
+        try:
+            number = float(value)
+        except ValueError:
+            number = 0.0
+        if not (math.isfinite(number) and number > 0):
+            errors.append(f"{name} must be a number above 0, not {value!r}")
+        return number
+
     env = choice("QTWIN_ENV", "development", ENVIRONMENTS)
     production = env == "production"
     data = get("QTWIN_DATA") if production else get("QTWIN_DATA", "data")
@@ -97,6 +109,8 @@ def load_settings(environ: Mapping[str, str] | None = None, *, token: bool = Tru
         max_modes=at_least_one("QTWIN_MAX_MODES", "32"),    # the modes of the pack a job runs
         # Each study in the kernel's Landlock sandbox (G-06, engine.sandbox); `off` in development only.
         sandbox=choice("QTWIN_SANDBOX", "on", SANDBOX),
+        # How much slower than the reference machine this server runs a study (BUG-B01): scales the estimates.
+        host_factor=positive("QTWIN_HOST_FACTOR", "1.0"),
         sentry_dsn=get("SENTRY_DSN"),
         sentry_environment=get("SENTRY_ENVIRONMENT") or env,
         git_commit=get("QTWIN_GIT_COMMIT") or "unknown",  # written into the image when it is built

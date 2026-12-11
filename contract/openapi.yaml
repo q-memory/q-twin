@@ -6,7 +6,7 @@
 openapi: 3.1.0
 info:
   title: q-twin engine API
-  version: 1.2.0
+  version: 1.3.0
   description: >
     Internal only: not routed to the internet. Every request carries the service token; without it, or with a
     wrong one, every call answers 401. Every call that touches workflow data takes a tenant (the web workspace id,
@@ -639,7 +639,23 @@ components:
           additionalProperties:
             type: object
             required: [ready, missing]
-            properties: { ready: { type: boolean }, missing: { type: array, items: { type: string } } }
+            properties:
+              ready: { type: boolean }
+              missing: { type: array, items: { type: string } }
+              estimate:
+                type: object
+                description: >
+                  (1.3.0) seconds for one corner of this study on this engine = fixed_s + per_seed_s × seeds; the
+                  corner `all` counts three times. Rough on purpose (measured constants per study and size, this
+                  engine's cores per run and host factor already folded in): enough to tell a run well under its
+                  time limit from one near or over it. Absent when the engine has no constants for this study at
+                  this size, and for a pack that does not load. Worked out when the answer is served, so it may
+                  differ between two reads of the same version
+                required: [fixed_s, per_seed_s]
+                additionalProperties: false
+                properties:
+                  fixed_s: { type: number, minimum: 0 }
+                  per_seed_s: { type: number, minimum: 0 }
     ProjectCreate:
       type: object
       required: [tenant, idempotency_key, name, from]
@@ -872,7 +888,13 @@ components:
             type: object
             required: [name, bytes, type]
             properties: { name: { type: string }, bytes: { type: integer }, type: { type: string, description: the content type } }
-        report_md: { type: string }
+        report_md:
+          type: string
+          description: >
+            the study's `report.md`. (1.3.0) Its `## Method` section, where a study writes one, opens with a short
+            paragraph in plain words (what the study works out and its verdict rule) and may then hold a
+            `### Step by step` sub-section, on its own line, with the numbered steps up to the next `## ` heading; a
+            client may leave that sub-section out. Reports written before 1.3.0 have no summary and no sub-heading
     ExampleSummary:
       type: object
       required: [name, version, modes, adapter, worst_label]

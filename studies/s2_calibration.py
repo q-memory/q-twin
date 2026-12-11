@@ -427,6 +427,13 @@ def _report(pack, adapter, inp, corner, rows, arr, bench, params, choice, gates,
         "",
         "## Method",
         "",
+        ("This study makes many virtual chips from your pack's values, calibrates each one as a bench "
+         'would, and checks how closely each calibrated chip reproduces a set of random target settings. A '
+         'chip passes when its errors meet your gate; the study passes when at least 90 % of the chips '
+         'pass, is at risk from 50 %, and fails below that.'),
+        "",
+        "### Step by step",
+        "",
         (f"1. For each of {n} seeds, draw one virtual chip: coupler cross fractions, Pπ and φ₀ per heater, port coupling; "
         "crosstalk between neighbouring heaters (θ and φ of one MZI, and same-kind heaters on adjacent MZIs in a column) **[inference]**."),
         f"2. Calibrate it with the method in the Inputs table. A method that calibrates from readings is given {bench['settings'][0]} drive "

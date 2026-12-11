@@ -20,7 +20,7 @@ def section(text: str, heading: str) -> str:
 
 def test_every_setting_the_engine_reads_is_in_the_settings_table(readme):
     read = set(re.findall(r'get\("([A-Z0-9_]+)"', (REPO / "engine" / "config.py").read_text()))
-    read |= set(re.findall(r'(?:choice|at_least_one)\("([A-Z0-9_]+)"', (REPO / "engine" / "config.py").read_text()))
+    read |= set(re.findall(r'(?:choice|at_least_one|positive)\("([A-Z0-9_]+)"', (REPO / "engine" / "config.py").read_text()))
     assert {"QTWIN_ENV", "QTWIN_GIT_COMMIT", "QTWIN_ENGINE_TOKEN"} <= read
     table = section(readme, "Settings")
     missing = sorted(name for name in read if f"`{name}`" not in table)

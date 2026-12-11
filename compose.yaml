@@ -35,6 +35,8 @@ services:
       QTWIN_MAX_RUN_S: ${QTWIN_MAX_RUN_S:-14400}
       QTWIN_MAX_JOBS: ${QTWIN_MAX_JOBS:-20}
       QTWIN_MAX_MODES: ${QTWIN_MAX_MODES:-32}
+      # How much slower than the reference machine this server runs a study: scales the time estimates (README).
+      QTWIN_HOST_FACTOR: ${QTWIN_HOST_FACTOR:-1.0}
       # Health counts the workers heard from within the lost-worker timeout: the same values as the worker's.
       QTWIN_WORKER_HEARTBEAT_S: ${QTWIN_WORKER_HEARTBEAT_S:-10}
       QTWIN_WORKER_LOST_S: ${QTWIN_WORKER_LOST_S:-60}

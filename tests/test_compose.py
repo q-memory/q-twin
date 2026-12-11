@@ -325,3 +325,9 @@ def test_the_worker_and_the_database_are_on_a_network_with_no_route_out(compose)
 def test_the_worker_gets_the_sandbox_setting_on_by_default(compose):
     assert environment(compose["services"]["engine-worker"])["QTWIN_SANDBOX"] == "${QTWIN_SANDBOX:-on}"
     assert "QTWIN_SANDBOX" not in environment(compose["services"]["engine-api"])
+
+
+def test_the_api_gets_the_host_factor_of_its_estimates(compose):
+    """The estimates in validate's answer and on a new job are worked out by engine-api; the worker reads none."""
+    assert environment(compose["services"]["engine-api"])["QTWIN_HOST_FACTOR"] == "${QTWIN_HOST_FACTOR:-1.0}"
+    assert "QTWIN_HOST_FACTOR" not in environment(compose["services"]["engine-worker"])
