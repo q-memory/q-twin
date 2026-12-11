@@ -10,7 +10,7 @@ from typing import Any
 import yaml
 from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 
 import engine
 from engine import errors
@@ -64,6 +64,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
 def _docs_pages(app: FastAPI) -> None:
     """``/openapi.json``, ``/docs`` (Swagger UI) and ``/redoc``: the published contract, ``contract/openapi.yaml``.
+    ``/`` sends the browser on to ``/docs``.
 
     ``app.openapi()`` is left as FastAPI makes it from the code, because the tests walk the routes with it.
     """
@@ -81,3 +82,7 @@ def _docs_pages(app: FastAPI) -> None:
     @app.get("/redoc", include_in_schema=False)
     def redoc() -> HTMLResponse:
         return get_redoc_html(openapi_url="/openapi.json", title=f"{app.title} — API")
+
+    @app.get("/", include_in_schema=False)
+    def root() -> RedirectResponse:
+        return RedirectResponse("/docs")

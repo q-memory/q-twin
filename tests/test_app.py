@@ -27,6 +27,12 @@ def test_the_docs_pages_are_served_in_development(client):
     assert client.get("/docs").status_code == 200
 
 
+def test_the_root_sends_the_browser_to_the_docs_in_development(client):
+    answer = client.get("/", follow_redirects=False)
+    assert answer.status_code == 307
+    assert answer.headers["location"] == "/docs"
+
+
 def test_the_docs_pages_show_the_published_contract(client):
     contract = yaml.safe_load(CONTRACT.read_text())
     served = client.get("/openapi.json").json()
@@ -44,7 +50,7 @@ def test_the_docs_pages_show_the_published_contract(client):
 def test_the_docs_pages_are_off_in_production(tmp_path):
     settings = dev_settings(QTWIN_ENV="production", QTWIN_ENGINE_TOKEN="t" * 32, QTWIN_DATA=str(tmp_path))
     client = TestClient(create_app(settings))
-    assert [client.get(p).status_code for p in ("/openapi.json", "/docs", "/redoc")] == [404, 404, 404]
+    assert [client.get(p).status_code for p in ("/", "/openapi.json", "/docs", "/redoc")] == [404] * 4
 
 
 def test_an_engine_error_becomes_the_error_body(app, client):
