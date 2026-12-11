@@ -21,14 +21,19 @@ services:
     # The Dockerfile's command runs `alembic upgrade head`, then serves on port 8000.
     expose: ["8000"]
     environment:
-      QTWIN_ENV: ${QTWIN_ENV:-development}
-      # The database service below, by its service name.
-      QTWIN_ENGINE_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:?}:${POSTGRES_PASSWORD:?}@postgres:5432/${POSTGRES_DB:?}
+      QTWIN_ENV: ${QTWIN_ENV:-production}
+      # The database service below, by its service name, as the engine's own role (not the superuser).
+      QTWIN_ENGINE_DATABASE_URL: postgresql+psycopg://${QTWIN_DB_USER:-qtwin_engine}:${QTWIN_DB_PASSWORD:?set QTWIN_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:?}
       QTWIN_ENGINE_TOKEN: ${QTWIN_ENGINE_TOKEN:?the service token must be set}
       QTWIN_ENGINE_TOKEN_NEXT: ${QTWIN_ENGINE_TOKEN_NEXT:-}
       QTWIN_HOST_MODE: ${QTWIN_HOST_MODE:-public}
       # The API's processes (engine.serve); each answers any request.
       QTWIN_API_PROCESSES: ${QTWIN_API_PROCESSES:-1}
+      # The engine's own ceilings on a job (README, Settings).
+      QTWIN_MAX_SEEDS: ${QTWIN_MAX_SEEDS:-1000}
+      QTWIN_MAX_RUN_S: ${QTWIN_MAX_RUN_S:-14400}
+      QTWIN_MAX_JOBS: ${QTWIN_MAX_JOBS:-20}
+      QTWIN_MAX_MODES: ${QTWIN_MAX_MODES:-32}
       # Health counts the workers heard from within the lost-worker timeout: the same values as the worker's.
       QTWIN_WORKER_HEARTBEAT_S: ${QTWIN_WORKER_HEARTBEAT_S:-10}
       QTWIN_WORKER_LOST_S: ${QTWIN_WORKER_LOST_S:-60}
@@ -56,8 +61,8 @@ services:
     image: q-twin-engine:${QTWIN_VERSION:-local}
     command: ["python", "-m", "engine.worker"]
     environment:
-      QTWIN_ENV: ${QTWIN_ENV:-development}
-      QTWIN_ENGINE_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:?}:${POSTGRES_PASSWORD:?}@postgres:5432/${POSTGRES_DB:?}
+      QTWIN_ENV: ${QTWIN_ENV:-production}
+      QTWIN_ENGINE_DATABASE_URL: postgresql+psycopg://${QTWIN_DB_USER:-qtwin_engine}:${QTWIN_DB_PASSWORD:?set QTWIN_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:?}
       QTWIN_HOST_MODE: ${QTWIN_HOST_MODE:-public}
       QTWIN_WORKER_SLOTS: ${QTWIN_WORKER_SLOTS:-1}
       QTWIN_WORKER_CORES: ${QTWIN_WORKER_CORES:-1}
@@ -84,6 +89,13 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:?}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
       POSTGRES_DB: ${POSTGRES_DB:?}
+      # The engine's role, made by the script below the first time the database is created.
+      QTWIN_DB_USER: ${QTWIN_DB_USER:-qtwin_engine}
+      QTWIN_DB_PASSWORD: ${QTWIN_DB_PASSWORD:?set QTWIN_DB_PASSWORD}
+    configs:
+      - source: engine-role
+        target: /docker-entrypoint-initdb.d/10-engine-role.sh
+        mode: 0555
     volumes:
       - engine-db:/var/lib/postgresql/data
     healthcheck:
@@ -92,6 +104,21 @@ services:
       timeout: 5s
       retries: 10
     restart: unless-stopped
+
+# Run by the postgres image once, when its data folder is new (an existing database volume keeps what it has).
+# The engine's role owns schema `engine` and nothing else: no superuser, so no `COPY … TO PROGRAM` (G-09, F8).
+configs:
+  engine-role:
+    content: |
+      #!/bin/sh
+      set -e
+      psql -v ON_ERROR_STOP=1 -v role="$$QTWIN_DB_USER" -v pw="$$QTWIN_DB_PASSWORD" -v db="$$POSTGRES_DB" \
+           --username "$$POSTGRES_USER" --dbname "$$POSTGRES_DB" <<'SQL'
+      CREATE ROLE :"role" LOGIN PASSWORD :'pw' NOSUPERUSER NOCREATEDB NOCREATEROLE;
+      CREATE SCHEMA engine AUTHORIZATION :"role";
+      -- The migrations run CREATE SCHEMA IF NOT EXISTS, which needs this right even when the schema is there.
+      GRANT CONNECT, CREATE ON DATABASE :"db" TO :"role";
+      SQL
 
 volumes:
   engine-data:

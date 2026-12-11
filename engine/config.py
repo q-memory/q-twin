@@ -34,6 +34,10 @@ class Settings:
     worker_heartbeat_s: int
     worker_lost_s: int
     api_processes: int
+    max_seeds: int
+    max_run_s: int
+    max_jobs: int
+    max_modes: int
     sentry_dsn: str = field(repr=False)
     sentry_environment: str
     git_commit: str
@@ -84,6 +88,11 @@ def load_settings(environ: Mapping[str, str] | None = None, *, token: bool = Tru
         worker_heartbeat_s=at_least_one("QTWIN_WORKER_HEARTBEAT_S", "10"),
         worker_lost_s=at_least_one("QTWIN_WORKER_LOST_S", "60"),  # silent this long: the worker is lost
         api_processes=at_least_one("QTWIN_API_PROCESSES", "1"),  # engine-api's processes (engine.serve)
+        # The engine's own ceilings on a job (G-09): above every plan web sells, below what the server can give.
+        max_seeds=at_least_one("QTWIN_MAX_SEEDS", "1000"),
+        max_run_s=at_least_one("QTWIN_MAX_RUN_S", "14400"),
+        max_jobs=at_least_one("QTWIN_MAX_JOBS", "20"),      # queued and running jobs of one workspace
+        max_modes=at_least_one("QTWIN_MAX_MODES", "32"),    # the modes of the pack a job runs
         sentry_dsn=get("SENTRY_DSN"),
         sentry_environment=get("SENTRY_ENVIRONMENT") or env,
         git_commit=get("QTWIN_GIT_COMMIT") or "unknown",  # written into the image when it is built

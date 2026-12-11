@@ -54,6 +54,7 @@ def server_folder(tmp_path_factory):
     (folder / ".env").write_text("\n".join([
         "QTWIN_ENV=production", f"QTWIN_VERSION={VERSION}", f"QTWIN_ENGINE_TOKEN={token}",
         "POSTGRES_USER=qtwin", f"POSTGRES_PASSWORD={secrets.token_hex(16)}", "POSTGRES_DB=qtwin",
+        f"QTWIN_DB_PASSWORD={secrets.token_hex(16)}",
         "QTWIN_EXAMPLES_DIR=./examples", "QTWIN_WORKER_SLOTS=1", "QTWIN_WORKER_CPUS=1", "QTWIN_WORKER_MEMORY=2g", ""]))
     (folder / "compose.server.yaml").write_text(OVERRIDE.format(port=port))
     project = f"g04test{uuid.uuid4().hex[:8]}"
@@ -114,3 +115,15 @@ def test_up_starts_the_engine_from_the_loaded_image(server_folder):
     assert loaded.returncode == 0, loaded.stdout + loaded.stderr
     examples = httpx.get(f"{url}/v1/examples", headers={"Authorization": f"Bearer {token}"}).json()
     assert {e["name"] for e in examples} >= {"demo-mesh-6", "demo-mesh-16"}, examples
+
+
+def test_the_engine_connects_as_its_own_role_and_not_as_the_superuser(server_folder):
+    """G-09 (F8): run after `up`; the engine's role owns schema `engine` and has no superuser rights."""
+    folder, compose, *_ = server_folder
+    query = ("import os, sqlalchemy as sa; e = sa.create_engine(os.environ['QTWIN_ENGINE_DATABASE_URL']); "
+             "c = e.connect(); print(c.execute(sa.text(\"select current_user, rolsuper, rolcreatedb, rolcreaterole, "
+             "(select nspowner::regrole::text from pg_namespace where nspname = 'engine') "
+             "from pg_roles where rolname = current_user\")).one())")
+    answer = run(folder, *compose, "exec", "-T", "engine-api", "python", "-c", query)
+    assert answer.returncode == 0, answer.stderr
+    assert answer.stdout.strip() == "('qtwin_engine', False, False, False, 'qtwin_engine')", answer.stdout

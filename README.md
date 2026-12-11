@@ -179,7 +179,7 @@ starts. In production (`QTWIN_ENV=production`) it refuses to start with the valu
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `QTWIN_ENV` | `development` | `development` or `production`. Production refuses unsafe values and turns the API documentation pages off |
+| `QTWIN_ENV` | `development`; `production` in `compose.yaml` | `development` or `production`. Production refuses unsafe values and turns the API documentation pages off. The compose file defaults to `production`, so a server that leaves it out is not run as development; `.env.example` sets `development` |
 | `QTWIN_ENGINE_DATABASE_URL` | none | The engine's PostgreSQL (`postgresql+psycopg://…`); its tables live in schema `engine`. The compose file builds it from the `POSTGRES_*` values below |
 | `QTWIN_ENGINE_TOKEN` | none | The service token every call must carry. In production a random value of at least 32 characters |
 | `QTWIN_ENGINE_TOKEN_NEXT` | empty | A second token, accepted as well while the token is being changed (below). At least 32 characters in production |
@@ -191,6 +191,10 @@ starts. In production (`QTWIN_ENV=production`) it refuses to start with the valu
 | `QTWIN_WORKER_HEARTBEAT_S` | `10` | Seconds between a worker's heartbeats |
 | `QTWIN_WORKER_LOST_S` | `60` | Seconds without a heartbeat after which a worker counts as lost; at least twice the heartbeat. `GET /v1/health` counts only the workers heard from within it |
 | `QTWIN_API_PROCESSES` | `1` | The API's processes in the image: `python -m engine.serve` starts that many, after the migration has run once. Each answers any request: nothing a request needs is kept in one process |
+| `QTWIN_MAX_SEEDS` | `1000` | The engine's ceiling on a job's seeds; more is a 400. Web's plans stay below it |
+| `QTWIN_MAX_RUN_S` | `14400` | The ceiling on a job's `limits.run_max_s`, in seconds; more is a 400 |
+| `QTWIN_MAX_JOBS` | `20` | The jobs one workspace may have waiting or running; one more is a 409 |
+| `QTWIN_MAX_MODES` | `32` | The most modes a job's pack may have; more is a 400. A non-empty `options` is a 400 too, until the contract names an option |
 | `QTWIN_GIT_COMMIT` | `unknown` | The commit the code was built from, reported by `GET /v1/health`. The image takes it as a build argument |
 | `SENTRY_DSN` | empty | Error reports. Empty means off; with a value, install the `sentry` extra |
 | `SENTRY_ENVIRONMENT` | the value of `QTWIN_ENV` | The environment name on error reports |
@@ -202,6 +206,7 @@ For the compose file only:
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | The database service's user, password and database. Letters and digits only in the password: it is written into a URL as it is |
 | `QTWIN_VERSION` | Build argument: the version recorded in the image, checked against the package's own |
 | `QTWIN_WORKER_CPUS`, `QTWIN_WORKER_MEMORY` | The CPU and memory caps of the `engine-worker` container (default `1` and `2g`). Set the CPUs to slots × cores, and leave the rest of the machine to web and PostgreSQL |
+| `QTWIN_DB_USER`, `QTWIN_DB_PASSWORD` | The engine's own database role (default user `qtwin_engine`; the password has no default). The postgres container makes it, and schema `engine` owned by it, the first time its data folder is created; `engine-api` and `engine-worker` connect as it, never as the `POSTGRES_USER` superuser. A database volume made before keeps what it has: start it again empty, or make the role by hand |
 | `QTWIN_EXAMPLES_DIR` | The folder of example packs, mounted read-only at `/examples` in `engine-api`. Required, with no default; `.env.example` names `./fixtures/engine/examples`, the made-up packs of this repository |
 
 The CPU and memory caps of the worker container belong in the compose file, not in the engine's settings.

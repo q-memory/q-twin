@@ -19,7 +19,7 @@ from engine.auth import require_token
 from engine.config import Settings, load_settings
 from engine.db import make_engine
 from engine.log import configure_logging, init_error_reports
-from engine.middleware import RequestId
+from engine.middleware import BodyLimit, RequestId
 
 #: The published contract. The development docs pages show it; the image does not hold it, so there they would fall
 #: back to the schema FastAPI makes from the code (and production serves no docs at all).
@@ -42,6 +42,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.db = make_engine(settings.database_url)
     errors.install(app)
+    app.add_middleware(BodyLimit)   # inside RequestId, so a 413 carries the request id too
     app.add_middleware(RequestId)
 
     # The token check sits on the router itself, so a route cannot be added without it.

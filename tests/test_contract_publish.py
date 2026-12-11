@@ -53,8 +53,17 @@ def params(method: str, path: str) -> list[str]:
     return [p["name"] for p in named]
 
 
-def test_the_version_is_1_1_0():
-    assert CONTRACT["info"]["version"] == "1.1.0"
+def test_the_version_is_1_2_0():
+    """1.2.0 (G-07): the 413 answer, `TooLarge`, on every call that takes a body."""
+    assert CONTRACT["info"]["version"] == "1.2.0"
+
+
+@pytest.mark.parametrize("call", CALLS)
+def test_every_call_that_takes_a_body_lists_the_413(call):
+    takes_a_body = "requestBody" in operation(*call)
+    assert ("413" in operation(*call)["responses"]) == takes_a_body, call
+    if takes_a_body:
+        assert operation(*call)["responses"]["413"] == {"$ref": "#/components/responses/TooLarge"}
 
 
 def test_every_call_is_named_by_webs_client_method():

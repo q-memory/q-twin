@@ -42,6 +42,7 @@ from datetime import UTC, datetime
 from typing import Annotated, Any
 
 import sqlalchemy as sa
+import yaml
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.dialects.postgresql import insert
@@ -200,6 +201,35 @@ def _validate(connection: sa.Connection, tenant: str, project_id: str, n: int) -
                    .where(projects.c.id == project_id, pack_version.c.n == n), tenant).validate
 
 
+def _modes(connection: sa.Connection, tenant: str, project_id: str, n: int) -> int:
+    """The modes of a saved version's design; 0 when it names none (validate refuses such a pack anyway)."""
+    files = get_one(connection, sa.select(pack_version.c.files).select_from(projects.join(pack_version))
+                    .where(projects.c.id == project_id, pack_version.c.n == n), tenant).files
+    try:
+        modes = yaml.safe_load(files.get("design", "")).get("modes")
+    except (yaml.YAMLError, AttributeError):
+        return 0
+    return modes if isinstance(modes, int) else 0
+
+
+def _check_ceilings(body: NewJob, settings) -> None:
+    """The engine's own ceilings (G-09); web's plans stay below them."""
+    if body.options:
+        raise _bad("options", "options must be empty: the contract names no option yet")
+    if body.seeds > settings.max_seeds:
+        raise _bad("seeds", f"seeds is over this engine's ceiling of {settings.max_seeds}")
+    if body.limits.run_max_s > settings.max_run_s:
+        raise _bad("limits.run_max_s", f"limits.run_max_s is over this engine's ceiling of {settings.max_run_s} s")
+
+
+def _check_open_jobs(connection: sa.Connection, tenant: str, settings) -> None:
+    held = connection.execute(scoped(sa.select(sa.func.count()).select_from(job)
+                                     .where(job.c.state.in_((WAITING, RUNNING))), tenant, deleted=True)).scalar_one()
+    if held >= settings.max_jobs:
+        raise EngineError(409, "conflict", f"This workspace has {held} jobs waiting or running; "
+                                           f"this engine holds at most {settings.max_jobs}")
+
+
 def _not_ready(study: registry.Study, n: int, details: list[dict[str, str]]) -> EngineError:
     first = details[0]["message"]
     more = f" (and {len(details) - 1} more)" if len(details) > 1 else ""
@@ -252,10 +282,17 @@ def create_job(body: NewJob, request: Request) -> dict[str, Any]:
         return first
     study = _study(body.study)
     _check_corner(study, body.corner)
+    settings = request.app.state.settings
+    _check_ceilings(body, settings)
     packs = _packs(body, study)
     with _db(request).begin() as connection:
         _lock_projects(connection, tenant, {project_id for project_id, _ in packs})
         validates = [_validate(connection, tenant, project_id, n) for project_id, n in packs]
+        for project_id, n in packs:
+            if _modes(connection, tenant, project_id, n) > settings.max_modes:
+                raise _bad("pack_version", f"the pack of {project_id} version {n} has more modes than this "
+                                           f"engine's ceiling of {settings.max_modes}")
+        _check_open_jobs(connection, tenant, settings)
         _check_ready(connection, tenant, study, body.project, body.pack_version, validates[0])
         job_id = ID_PREFIX + uuid.uuid4().hex
         compare = [{"project": p, "version": n} for p, n in packs[1:]] if study.id == COMPARING_STUDY else None

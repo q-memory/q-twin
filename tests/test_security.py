@@ -16,6 +16,7 @@ from engine import worker
 from engine.api.packs import validate_files
 from engine.config import ConfigError, load_settings
 from engine.log import init_error_reports
+from engine.middleware import MAX_BODY_BYTES
 from qmemory_sim.packs import MAX_EXPANDED_CHARS, TEXT_FILES, load_pack_texts
 
 REPO = Path(__file__).resolve().parent.parent
@@ -132,15 +133,48 @@ def test_the_worker_refuses_inspection_before_it_reads_its_settings(monkeypatch)
     assert order == ["refuse", "settings"]
 
 
-# ---------- proposed, not fixed: each shows the gap until it is closed
+# ---------- F5 (G-07): the whole body has a limit, checked before the body is read
 
 
-@pytest.mark.xfail(strict=True, reason="W-06: no limit on a request body's size; proposed: 413 above a few MB")
 def test_a_body_far_over_every_limit_is_refused_before_it_is_read(client, auth):
     body = b'{"files": {"readme": "' + b"x" * (32 * 1024 * 1024) + b'"}}'
     answer = client.post("/v1/packs/validate", content=body,
                          headers={**auth, "Content-Type": "application/json"})
     assert answer.status_code == 413
+    assert answer.json() == {"error": {"code": "too_large",
+                                       "message": f"The request body is over {MAX_BODY_BYTES // 2**20} MiB"}}
+
+
+def test_a_body_sent_without_its_length_is_counted_as_it_comes(client, auth):
+    """No Content-Length (chunked): the limit is counted on the bytes received, and the call is refused."""
+    def chunks():
+        for _ in range(12):
+            yield b"x" * (1024 * 1024)
+
+    answer = client.post("/v1/packs/validate", content=chunks(),
+                         headers={**auth, "Content-Type": "application/json"})
+    assert answer.status_code == 413
+
+
+def test_the_limit_holds_every_valid_request():
+    """Six pack texts at their limit and a form state at its limit, each JSON-escaped at the worst (a character
+    of one byte written as \\u0000, six), still fit: a valid save is never refused."""
+    from engine.api.projects import MAX_FORM_STATE
+    from qmemory_sim.packs import MAX_TEXT_BYTES
+
+    assert MAX_BODY_BYTES >= 6 * MAX_TEXT_BYTES * 6 + MAX_FORM_STATE
+    assert MAX_BODY_BYTES <= 16 * 2**20
+
+
+def test_a_body_under_the_limit_is_read_as_before(client, auth):
+    body = b'{"files": {"readme": "' + b"x" * (300 * 1024) + b'"}}'
+    answer = client.post("/v1/packs/validate", content=body, headers={**auth, "Content-Type": "application/json"})
+    assert answer.status_code == 400 and answer.json()["error"]["code"] == "bad_request"
+
+
+# ---------- proposed, not fixed: each shows the gap until it is closed
+
+
 
 
 def _as_a_study(code: str, home: Path) -> subprocess.CompletedProcess:

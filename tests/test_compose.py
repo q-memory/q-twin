@@ -262,3 +262,42 @@ def test_ci_audits_the_lock_and_pins_its_tools(workflow):
     assert re.search(r"pip-audit\b.*--require-hashes.*-r constraints/engine\.txt", workflow)
     for tool in ("pip-audit", "pip-licenses"):
         assert re.search(rf"pip install [^\n]*{tool}==\d", workflow), tool
+
+
+# ----- G-09 (the review's F7): a server that forgets QTWIN_ENV runs as production
+
+
+def test_compose_defaults_to_production(compose):
+    """Production refuses short tokens and serves no documentation pages; development must be asked for, as
+    `.env.example` does."""
+    for name in ("engine-api", "engine-worker"):
+        assert environment(compose["services"][name])["QTWIN_ENV"] == "${QTWIN_ENV:-production}", name
+    assert read_env_file(REPO / ".env.example")["QTWIN_ENV"] == "development"
+
+
+# ----- G-09 (the review's F8): the engine connects as a role of its own, not as the database's superuser
+
+
+def test_the_engine_connects_as_its_own_role(compose):
+    for name in ("engine-api", "engine-worker"):
+        url = environment(compose["services"][name])["QTWIN_ENGINE_DATABASE_URL"]
+        assert url.startswith("postgresql+psycopg://${QTWIN_DB_USER:-qtwin_engine}:${QTWIN_DB_PASSWORD:?"), url
+        assert "POSTGRES_USER" not in url and "POSTGRES_PASSWORD" not in url, url
+
+
+def test_the_database_makes_that_role_when_it_is_first_created(compose):
+    """Inline in compose.yaml (`configs:`), so a server needs no file of the checkout (G-04)."""
+    script = compose["configs"]["engine-role"]["content"]
+    assert "NOSUPERUSER" in script and "NOCREATEDB" in script and "NOCREATEROLE" in script
+    assert 'CREATE SCHEMA engine AUTHORIZATION :"role"' in script
+    assert 'GRANT CONNECT, CREATE ON DATABASE :"db" TO :"role"' in script
+    mounts = compose["services"]["postgres"]["configs"]
+    assert mounts == [{"source": "engine-role", "target": "/docker-entrypoint-initdb.d/10-engine-role.sh",
+                       "mode": 0o555}]
+    env = environment(compose["services"]["postgres"])
+    assert {"QTWIN_DB_USER", "QTWIN_DB_PASSWORD"} <= set(env)
+
+
+def test_the_example_file_holds_the_engine_role_password():
+    example = read_env_file(REPO / ".env.example")
+    assert example.get("QTWIN_DB_PASSWORD", "").isalnum()

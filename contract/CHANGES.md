@@ -1,4 +1,13 @@
-# Contract changes: 1.1.0-draft → 1.1.0
+# Contract changes
+
+## 1.1.0 → 1.2.0 (2026-12-11, G-07)
+
+- New answer **413 `too_large`** (response `TooLarge`) on every call that takes a body: `create_project`, `rename_project`, `save_version`, `validate`, `create_job`, `cancel_job`. The engine refuses a request body over 10 MiB before reading it, from its `Content-Length`, or, sent without one, as soon as more than 10 MiB has arrived. No valid request is that large: six pack texts of 256 kB and a form state of 256 kB, each JSON-escaped at the worst, come to about 9.3 MiB.
+- `Error.code` lists `too_large`.
+- `create_job` (G-09): the engine's own ceilings, settings of the engine with defaults above every plan: more seeds than `QTWIN_MAX_SEEDS` (1000), a `limits.run_max_s` over `QTWIN_MAX_RUN_S` (14400 s), a non-empty `options` or a pack with more modes than `QTWIN_MAX_MODES` (32) is 400 `bad_request` with the field in `details`; a workspace with `QTWIN_MAX_JOBS` (20) jobs queued or running gets 409 `conflict`. Both statuses were already listed on the call.
+- Nothing else changes; a client of 1.1.0 keeps working.
+
+## 1.1.0-draft → 1.1.0
 
 `contract/openapi.yaml` 1.1.0 is the engine's own contract. It replaces web's draft 1.1.0-draft and says what the engine answers today. This file lists what differs from that draft, call by call. From 1.1.0 on, a new field or call is a MINOR version.
 
