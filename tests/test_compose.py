@@ -301,3 +301,27 @@ def test_the_database_makes_that_role_when_it_is_first_created(compose):
 def test_the_example_file_holds_the_engine_role_password():
     example = read_env_file(REPO / ".env.example")
     assert example.get("QTWIN_DB_PASSWORD", "").isalnum()
+
+
+# ----- G-06: the worker and the database have no route out
+
+
+def networks_of(service: dict) -> set[str]:
+    return set(service.get("networks", ["default"]))     # a list, or a mapping by network name
+
+
+def test_the_worker_and_the_database_are_on_a_network_with_no_route_out(compose):
+    """Landlock stops a study's TCP; this stops the rest (UDP among it): the worker's container has no route to
+    the internet. engine-api is on it too, to reach the database, and on the default network, where a server's
+    override publishes its port."""
+    internal = [name for name, network in (compose.get("networks") or {}).items() if (network or {}).get("internal")]
+    assert len(internal) == 1, compose.get("networks")
+    services = compose["services"]
+    assert networks_of(services["engine-worker"]) == set(internal)
+    assert networks_of(services["postgres"]) == set(internal)
+    assert networks_of(services["engine-api"]) == {"default", *internal}
+
+
+def test_the_worker_gets_the_sandbox_setting_on_by_default(compose):
+    assert environment(compose["services"]["engine-worker"])["QTWIN_SANDBOX"] == "${QTWIN_SANDBOX:-on}"
+    assert "QTWIN_SANDBOX" not in environment(compose["services"]["engine-api"])

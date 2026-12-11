@@ -174,3 +174,26 @@ def test_the_worker_starts_without_the_service_token(tmp_path):
 def test_the_api_runs_the_number_of_processes_it_is_given():
     assert load_settings({**DEV, "QTWIN_API_PROCESSES": "2"}).api_processes == 2
     assert "QTWIN_API_PROCESSES" in problems({**DEV, "QTWIN_API_PROCESSES": "two"})
+
+
+# ----- G-06: the sandbox around each study
+
+
+def test_studies_run_in_the_sandbox_unless_development_switches_it_off(tmp_path):
+    assert load_settings(DEV).sandbox == "on"
+    assert load_settings({**DEV, "QTWIN_SANDBOX": "off"}).sandbox == "off"
+    assert load_settings(production(tmp_path)).sandbox == "on"
+    assert load_settings(production(tmp_path, QTWIN_SANDBOX="ON")).sandbox == "on"
+
+
+def test_production_refuses_the_sandbox_off(tmp_path):
+    text = problems(production(tmp_path, QTWIN_SANDBOX="off"))
+    assert "QTWIN_SANDBOX" in text and "development" in text
+
+
+def test_the_sandbox_setting_is_on_or_off():
+    assert "QTWIN_SANDBOX" in problems({**DEV, "QTWIN_SANDBOX": "maybe"})
+
+
+def test_the_example_file_keeps_the_sandbox_on():
+    assert read_env_file(REPO / ".env.example")["QTWIN_SANDBOX"] == "on"

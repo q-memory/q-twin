@@ -7,8 +7,9 @@
 #   docker compose --env-file .env.example up -d --build      (development values; see README.md)
 #
 # Every value comes from a variable: from the --env-file, or from the shell, which wins over the file.
-# No service publishes a port to the host. engine-api listens on port 8000 of the compose network only;
-# a client (web, in production) joins that network to reach it as http://engine-api:8000.
+# No service publishes a port to the host. engine-api listens on port 8000 of the compose project's default
+# network only; a client (web, in production) joins that network to reach it as http://engine-api:8000.
+# postgres and engine-worker are on the network `engine` only, which has no route out (G-06, below).
 
 services:
   engine-api:
@@ -44,6 +45,8 @@ services:
       # The example packs, read-only, for the operator: python -m engine.examples load /examples (README).
       # Required, with no default: .env.example names this repository's made-up packs, a server its own folder.
       - ${QTWIN_EXAMPLES_DIR:?set QTWIN_EXAMPLES_DIR to the folder of example packs}:/examples:ro
+    # The default network, where a server's override publishes the port, and `engine`, to reach the database.
+    networks: [default, engine]
     depends_on:
       postgres:
         condition: service_healthy
@@ -68,10 +71,15 @@ services:
       QTWIN_WORKER_CORES: ${QTWIN_WORKER_CORES:-1}
       QTWIN_WORKER_HEARTBEAT_S: ${QTWIN_WORKER_HEARTBEAT_S:-10}
       QTWIN_WORKER_LOST_S: ${QTWIN_WORKER_LOST_S:-60}
+      # Each study in the kernel's Landlock sandbox (G-06); production refuses `off`, and a kernel without it.
+      QTWIN_SANDBOX: ${QTWIN_SANDBOX:-on}
+      # The worker's error reports cannot leave: its only network has no route out (README, Settings).
       SENTRY_DSN: ${SENTRY_DSN:-}
       SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-}
     volumes:
       - engine-data:/data
+    # The network with no route out: the worker reaches the database and nothing else, so neither does a study.
+    networks: [engine]
     depends_on:
       # engine-api has brought the database to the latest migration once it is healthy.
       engine-api:
@@ -98,6 +106,7 @@ services:
         mode: 0555
     volumes:
       - engine-db:/var/lib/postgresql/data
+    networks: [engine]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 5s
@@ -119,6 +128,13 @@ configs:
       -- The migrations run CREATE SCHEMA IF NOT EXISTS, which needs this right even when the schema is there.
       GRANT CONNECT, CREATE ON DATABASE :"db" TO :"role";
       SQL
+
+# `engine` is `internal`: Docker gives it no route to the internet or to the host's other networks. Landlock refuses
+# a study's TCP; this stops the rest (UDP, and the worker itself). A server's override must not add engine-worker or
+# postgres to another network.
+networks:
+  engine:
+    internal: true
 
 volumes:
   engine-data:

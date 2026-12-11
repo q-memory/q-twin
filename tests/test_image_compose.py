@@ -127,3 +127,69 @@ def test_the_engine_connects_as_its_own_role_and_not_as_the_superuser(server_fol
     answer = run(folder, *compose, "exec", "-T", "engine-api", "python", "-c", query)
     assert answer.returncode == 0, answer.stderr
     assert answer.stdout.strip() == "('qtwin_engine', False, False, False, 'qtwin_engine')", answer.stdout
+
+
+# ----- G-06: each study in the kernel's Landlock sandbox, and a worker with no route out
+
+
+def test_the_worker_has_the_sandbox_and_no_route_out(server_folder):
+    """Run after `up`. The worker reaches the database (it is alive in health, above) and no outside address: its
+    network is `internal`, so it has no route, and a connection fails at once."""
+    folder, compose, *_ = server_folder
+    abi = run(folder, *compose, "exec", "-T", "engine-worker", "python", "-c",
+              "from engine import sandbox; print(sandbox.abi())")
+    assert abi.returncode == 0 and int(abi.stdout) >= 4, abi.stdout + abi.stderr
+    probe = ("import errno, socket\n"
+             "try:\n    socket.create_connection(('192.0.2.1', 443), timeout=10)\n    print('connected')\n"
+             "except OSError as error:\n    print(errno.errorcode.get(error.errno, error))\n")
+    out = run(folder, *compose, "exec", "-T", "engine-worker", "python", "-c", probe)
+    assert out.stdout.strip() == "ENETUNREACH", out.stdout + out.stderr
+
+
+QUEUE_AND_WAIT = """
+import os, sys, time, json, uuid
+import sqlalchemy as sa
+from engine.api.jobs import ID_PREFIX
+from engine.tables import job
+from engine.tenancy import EXAMPLES
+
+db = sa.create_engine(os.environ["QTWIN_ENGINE_DATABASE_URL"])
+
+def queue(project, study, **more):
+    job_id = ID_PREFIX + uuid.uuid4().hex
+    with db.begin() as c:
+        c.execute(job.insert().values(id=job_id, tenant=EXAMPLES, project=project, pack_version=1, study=study,
+                                      corner="nominal", seeds=1, limits={"run_max_s": 600},
+                                      created=sa.func.clock_timestamp(), **more))
+    return job_id
+
+def wait(ids):
+    end = time.monotonic() + 900
+    while time.monotonic() < end:
+        with db.connect() as c:
+            rows = c.execute(sa.select(job.c.study, job.c.state, job.c.reason, job.c.log_tail)
+                             .where(job.c.id.in_(ids)).order_by(job.c.created)).all()
+        if all(r.state not in ("queued", "running") for r in rows):
+            return [list(r) for r in rows]
+        time.sleep(1)
+    sys.exit("the jobs did not end within 900 s")
+
+first = [queue("demo-mesh-6", s) for s in ("S-1", "S-2", "S-3", "S-4", "S-5", "S-7")]
+first.append(queue("demo-mesh-16", "S-1"))
+ended = wait(first)
+ended += wait([queue("demo-mesh-6", "S-8", compare=[{"project": "demo-mesh-16", "version": 1}])])
+print(json.dumps(ended))
+"""
+
+
+def test_every_built_study_runs_to_done_in_the_sandbox_inside_the_image(server_folder):
+    """Run after `up` and the examples' load: S-1 to S-5 and S-7 on one example, S-1 on the other, then S-8
+    comparing the two, each with one seed, through the worker of the image."""
+    import json
+
+    folder, compose, *_ = server_folder
+    out = run(folder, *compose, "exec", "-T", "engine-api", "python", "-c", QUEUE_AND_WAIT, timeout=1000)
+    assert out.returncode == 0, out.stdout + out.stderr
+    ended = json.loads(out.stdout.strip().splitlines()[-1])
+    assert [(study, state, reason) for study, state, reason, _ in ended] == [
+        (study, "done", None) for study in ("S-1", "S-2", "S-3", "S-4", "S-5", "S-7", "S-1", "S-8")], ended

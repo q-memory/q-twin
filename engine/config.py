@@ -13,6 +13,7 @@ from pathlib import Path
 
 ENVIRONMENTS = ("development", "production")
 HOST_MODES = ("public", "private")
+SANDBOX = ("on", "off")
 TOKEN_MIN = 32
 
 
@@ -38,6 +39,7 @@ class Settings:
     max_run_s: int
     max_jobs: int
     max_modes: int
+    sandbox: str
     sentry_dsn: str = field(repr=False)
     sentry_environment: str
     git_commit: str
@@ -93,6 +95,8 @@ def load_settings(environ: Mapping[str, str] | None = None, *, token: bool = Tru
         max_run_s=at_least_one("QTWIN_MAX_RUN_S", "14400"),
         max_jobs=at_least_one("QTWIN_MAX_JOBS", "20"),      # queued and running jobs of one workspace
         max_modes=at_least_one("QTWIN_MAX_MODES", "32"),    # the modes of the pack a job runs
+        # Each study in the kernel's Landlock sandbox (G-06, engine.sandbox); `off` in development only.
+        sandbox=choice("QTWIN_SANDBOX", "on", SANDBOX),
         sentry_dsn=get("SENTRY_DSN"),
         sentry_environment=get("SENTRY_ENVIRONMENT") or env,
         git_commit=get("QTWIN_GIT_COMMIT") or "unknown",  # written into the image when it is built
@@ -109,6 +113,8 @@ def load_settings(environ: Mapping[str, str] | None = None, *, token: bool = Tru
                       f"({s.worker_heartbeat_s}), so a worker that misses one heartbeat is not lost")
 
     if production:
+        if s.sandbox == "off":
+            errors.append("QTWIN_SANDBOX=off is for development only: in production every study runs in the sandbox")
         if s.token and len(s.token) < TOKEN_MIN:
             errors.append(f"QTWIN_ENGINE_TOKEN must be a random value of at least {TOKEN_MIN} characters in production")
         if s.token_next and len(s.token_next) < TOKEN_MIN:

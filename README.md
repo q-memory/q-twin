@@ -195,8 +195,9 @@ starts. In production (`QTWIN_ENV=production`) it refuses to start with the valu
 | `QTWIN_MAX_RUN_S` | `14400` | The ceiling on a job's `limits.run_max_s`, in seconds; more is a 400 |
 | `QTWIN_MAX_JOBS` | `20` | The jobs one workspace may have waiting or running; one more is a 409 |
 | `QTWIN_MAX_MODES` | `32` | The most modes a job's pack may have; more is a 400. A non-empty `options` is a 400 too, until the contract names an option |
+| `QTWIN_SANDBOX` | `on` | `on` or `off`. `on`: the worker starts each study in the kernel's Landlock sandbox (`engine/sandbox.py`): the study writes only its job's folder and its own study's results folder, reads only those, its project's results and the code it runs, and opens no TCP connection. In production the worker does not start on a kernel without Landlock ABI 4 (Linux 6.7 or later), and says why; in development it warns once and runs the study with what the kernel has. `off` is for development only, with one warning; production refuses it |
 | `QTWIN_GIT_COMMIT` | `unknown` | The commit the code was built from, reported by `GET /v1/health`. The image takes it as a build argument |
-| `SENTRY_DSN` | empty | Error reports. Empty means off; with a value, install the `sentry` extra |
+| `SENTRY_DSN` | empty | Error reports. Empty means off; with a value, install the `sentry` extra. In `compose.yaml` the worker is on a network with no route out, so the worker's reports cannot leave: only `engine-api`'s do |
 | `SENTRY_ENVIRONMENT` | the value of `QTWIN_ENV` | The environment name on error reports |
 
 For the compose file only:
@@ -210,6 +211,11 @@ For the compose file only:
 | `QTWIN_EXAMPLES_DIR` | The folder of example packs, mounted read-only at `/examples` in `engine-api`. Required, with no default; `.env.example` names `./fixtures/engine/examples`, the made-up packs of this repository |
 
 The CPU and memory caps of the worker container belong in the compose file, not in the engine's settings.
+
+The compose file puts `postgres` and `engine-worker` on the network `engine` only, which is `internal`: it has no
+route out, so the worker, and every study it starts, reaches the database and nothing else (Landlock does not stop
+UDP; this does). `engine-api` is on that network and on the default one, where a server's override publishes its
+port. An override must not add `engine-worker` or `postgres` to another network.
 
 ### Changing the token
 

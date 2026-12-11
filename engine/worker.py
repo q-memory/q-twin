@@ -23,8 +23,8 @@ A job
        `jobs/<job_id>/packs/<i>/<project name>/` and loaded the same way.
     4. The run id is chosen and written on the job (J-07, `engine.run_index.reserve`): unique within the tenant,
        so two runs in one minute never collide, and the job's run folders are known before the study starts.
-    5. The study starts as `nice -n 10 <study_argv(study)> --pack-dir … --results-root … --corner …
-       --seeds <base>:<count> --workers <QTWIN_WORKER_CORES> --run-id <run id> --project <project id>
+    5. The study starts as `nice -n 10 <the sandbox's launcher> <study_argv(study)> --pack-dir … --results-root …
+       --corner … --seeds <base>:<count> --workers <QTWIN_WORKER_CORES> --run-id <run id> --project <project id>
        --pack-version <n>` (the run header's `project` and `pack_version`, C-11), in its own process group, in
        the job's folder, with a small environment of fixed values: no token, no database URL, nothing of the
        worker's own; the worker itself is not dumpable (`refuse_inspection`), so the study cannot read the
@@ -32,6 +32,11 @@ A job
        results as its runs folder, the job's own first: `--pack-dir <own> --runs-root <results of the job's
        project> --pack-version <n>`, the same for each compared pack in order, then `--results-root <results of
        the job's project> --corner … --run-id … --project …`; no other tenant's folder can be named.
+       The launcher (`study_command`, G-06) puts the study in the kernel's Landlock sandbox (`engine.sandbox`): it
+       writes only in the job's folder and in its own study's results folder (`results/s<N>/`); S-8 also reads its
+       own project's results and those of the projects it compares; it opens no TCP connection. `QTWIN_SANDBOX`
+       and the kernel decide whether the sandbox is used (`use_sandbox`): in production a worker without it does
+       not start.
     6. While it runs, `progress` is read from the partial `results.h5` of its run folder ("N of M" → N/M; a
        run with its `report.md` counts 1) and written when it changes. `corner: all` is one run too (J-10): its
        `results.h5` counts the three corners together.
@@ -93,7 +98,7 @@ import sqlalchemy as sa
 import structlog
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from engine import deletion, readers, run_index, worker_status
+from engine import deletion, readers, run_index, sandbox, worker_status
 from engine.config import ConfigError, Settings, load_settings
 from engine.db import make_engine
 from engine.errors import EngineError
@@ -248,6 +253,40 @@ def child_env(settings: Settings, home: Path) -> dict[str, str]:
     return env
 
 
+def use_sandbox(settings: Settings) -> bool:
+    """Whether studies run in the sandbox, decided once when the worker starts. `QTWIN_SANDBOX=on` (the default):
+    yes, when the kernel has Landlock; in production a kernel without it, or with an ABI too old to refuse TCP,
+    stops the worker (`ConfigError`, which says why); in development it is one warning, and the study runs with
+    what the kernel has. `off` (development only, `engine.config`): no, with one warning."""
+    if settings.sandbox == "off":
+        log.warning("sandbox_off", detail="QTWIN_SANDBOX=off: studies run without the sandbox (development only)")
+        return False
+    found = sandbox.abi()
+    why = sandbox.missing(found)
+    if why is None:
+        return True
+    if settings.production:
+        raise ConfigError(f"QTWIN_SANDBOX=on needs Landlock ABI {sandbox.MIN_ABI} or later: {why}. The worker does "
+                          "not start: no study runs outside the sandbox in production")
+    if found < 1:
+        log.warning("sandbox_missing", detail=f"studies run without the sandbox: {why}")
+        return False
+    log.warning("sandbox_partial", detail=f"studies run in the sandbox without its TCP rules: {why}")
+    return True
+
+
+def study_command(head: Sequence[str], args: Sequence[str], *, write: Sequence[Path], read: Sequence[Path] = (),
+                  sandbox_on: bool = True) -> list[str]:
+    """A study's whole command: `nice -n 10`, then the sandbox's launcher (when `sandbox_on`) with the folders the
+    study may write and the paths it may read, then the study (`head`, from `study_argv`) and its arguments. A file
+    `head` names (a stand-in study's script, in tests) is added to what it may read; nothing else of its folder."""
+    argv = ["nice", "-n", str(NICE)]
+    if sandbox_on:
+        program = [Path(part) for part in head[1:] if os.path.isabs(part) and os.path.isfile(part)]
+        argv += sandbox.launcher(write=write, read=[*program, *read])
+    return [*argv, *head, *args]
+
+
 @dataclass
 class Outcome:
     state: str
@@ -272,8 +311,11 @@ class Worker:
     def __init__(self, settings: Settings, db: sa.Engine, storage: Storage | None = None, *,
                  study_argv: StudyArgv = study_argv, index_run: IndexRun | None = None, host: str | None = None,
                  pid: int | None = None, poll_s: float = POLL_S, progress_s: float = PROGRESS_S,
-                 stop_grace_s: float = STOP_GRACE_S, memory_events: Path | None | object = _FIND):
+                 stop_grace_s: float = STOP_GRACE_S, memory_events: Path | None | object = _FIND,
+                 sandbox: bool | None = None):
         self.settings = settings
+        # Studies in the sandbox (G-06): decided once, here, unless the caller already did (`main`).
+        self.sandbox = use_sandbox(settings) if sandbox is None else sandbox
         self.db = db
         self.storage = storage or Storage.from_settings(settings)
         self.study_argv = study_argv
@@ -488,20 +530,25 @@ class Worker:
                                          claimed.corner)
         limit = _run_max_s(claimed.limits)
         oom_before = oom_kills(self.memory_events)
+        # The study writes its job's folder and its own study's results folder, and reads its project's results
+        # (a study opens that folder to make its run folder below it without following a link): nothing else (G-06).
+        write = [job_dir, storage.results_dir(claimed.tenant, claimed.project, folder)]
+        read = [results]
         if claimed.study == COMPARING_STUDY:
             # Own pack first, then each compared pack in the job's order; each reads only its own project's runs.
             packs = [(pack_dir, results, claimed.pack_version), *compared]
-            argv = ["nice", "-n", str(NICE), *head]
+            args = []
             for folder_of_pack, runs_root, version in packs:
-                argv += ["--pack-dir", str(folder_of_pack), "--runs-root", str(runs_root),
+                args += ["--pack-dir", str(folder_of_pack), "--runs-root", str(runs_root),
                          "--pack-version", str(version)]
-            argv += ["--results-root", str(results), "--corner", claimed.corner, "--run-id", run_id,
+                read += [runs_root] if runs_root != results else []
+            args += ["--results-root", str(results), "--corner", claimed.corner, "--run-id", run_id,
                      "--project", claimed.project]
         else:
-            argv = ["nice", "-n", str(NICE), *head, "--pack-dir", str(pack_dir), "--results-root", str(results),
-                    "--corner", claimed.corner, "--seeds", seeds_arg(claimed.seeds),
-                    "--workers", str(self.settings.worker_cores), "--run-id", run_id,
-                    "--project", claimed.project, "--pack-version", str(claimed.pack_version)]
+            args = ["--pack-dir", str(pack_dir), "--results-root", str(results), "--corner", claimed.corner,
+                    "--seeds", seeds_arg(claimed.seeds), "--workers", str(self.settings.worker_cores),
+                    "--run-id", run_id, "--project", claimed.project, "--pack-version", str(claimed.pack_version)]
+        argv = study_command(head, args, write=write, read=read, sandbox_on=self.sandbox)
         with storage.create_file(storage.job_log(claimed.id)) as output:
             process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
                                        cwd=job_dir, env=child_env(self.settings, job_dir), process_group=0)
@@ -767,6 +814,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     configure_logging()
     try:
         settings = load_settings(token=False)   # the worker answers no request
+        in_sandbox = use_sandbox(settings)      # production without the sandbox stops here (G-06)
     except ConfigError as error:
         print(error, file=sys.stderr)
         return 2
@@ -774,7 +822,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     stop = threading.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: stop.set())
-    service = Worker(settings, make_engine(settings.database_url))
+    service = Worker(settings, make_engine(settings.database_url), sandbox=in_sandbox)
     service.start()
     try:
         while not stop.wait(1):

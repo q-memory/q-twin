@@ -172,20 +172,25 @@ def test_a_body_under_the_limit_is_read_as_before(client, auth):
     assert answer.status_code == 400 and answer.json()["error"]["code"] == "bad_request"
 
 
-# ---------- proposed, not fixed: each shows the gap until it is closed
+# ---------- F4 (G-06): a study runs in the kernel's Landlock sandbox, with no network and only its own files
 
 
+def _landlock_abi() -> int:
+    from engine import sandbox
+
+    return sandbox.abi()
 
 
 def _as_a_study(code: str, home: Path) -> subprocess.CompletedProcess:
-    """Run `code` the way the worker starts a study: its environment, its own process group, its job folder."""
+    """Run `code` the way the worker starts a study: its command (`nice`, the sandbox's launcher, the study), its
+    environment, its own process group, its job folder, which is the one folder it may write here."""
     settings = load_settings({**DEV, "QTWIN_GIT_COMMIT": "abc1234"})
-    return subprocess.run([sys.executable, "-c", code], cwd=home, env=worker.child_env(settings, home),
+    argv = worker.study_command([sys.executable, "-c", code], [], write=[home])
+    return subprocess.run(argv, cwd=home, env=worker.child_env(settings, home),
                           process_group=0, capture_output=True, text=True, timeout=30, check=False)
 
 
-@pytest.mark.xfail(strict=True, reason="W-06: a study can open network connections; proposed: run studies with no "
-                                       "network (a container or namespace without one)")
+@pytest.mark.skipif(_landlock_abi() < 4, reason="needs Landlock with TCP rules (ABI 4): not checked on this kernel")
 def test_a_study_cannot_reach_the_network(tmp_path):
     import socket
 
@@ -194,10 +199,10 @@ def test_a_study_cannot_reach_the_network(tmp_path):
         done = _as_a_study(f"import socket; socket.create_connection(('127.0.0.1', {port}), timeout=5); print('in')",
                            tmp_path)
     assert done.stdout.strip() != "in"
+    assert "PermissionError" in done.stderr
 
 
-@pytest.mark.xfail(strict=True, reason="W-06: a study runs as the engine's user and can read every tenant's files; "
-                                       "proposed: run each study as a user that sees its own job folder only")
+@pytest.mark.skipif(_landlock_abi() < 1, reason="needs Landlock: not checked on this kernel")
 def test_a_study_cannot_read_another_tenants_files(tmp_path):
     other = tmp_path / "data" / "tenants" / "7c2e9a41-1d3b-4e8f-a6c5-9b0d2f4e6a81" / "projects" / "p_x"
     other.mkdir(parents=True)
@@ -206,3 +211,4 @@ def test_a_study_cannot_read_another_tenants_files(tmp_path):
     home.mkdir(parents=True)
     done = _as_a_study(f"print(open({str(other / 'secret.txt')!r}).read())", home)
     assert "another tenant" not in done.stdout
+    assert "PermissionError" in done.stderr
