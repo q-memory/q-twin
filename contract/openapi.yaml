@@ -712,7 +712,10 @@ components:
         study: { type: string, description: "a study id of the registry, e.g. S-2; another is a 400" }
         corner: { $ref: "#/components/schemas/Corner" }
         seeds: { type: integer, minimum: 1, maximum: 2147483647 }
-        options: { type: object }
+        options:
+          type: object
+          maxProperties: 0
+          description: "empty: the contract names no option yet, and the engine refuses any key with a 400, path `options` (1.2.0)"
         limits:
           type: object
           required: [run_max_s]

@@ -87,3 +87,21 @@ def test_a_ceiling_is_at_least_one(name):
     from engine.config import ConfigError
     with pytest.raises(ConfigError, match=name):
         load_settings({**DEV, name: "0"})
+
+
+# ----- G-12: the contract says what the engine does with `options`
+
+
+def test_the_contract_allows_only_an_empty_options_as_the_engine_does(make_client, database):
+    """The contract's schema for `options` refuses exactly what the engine refuses: any key at all."""
+    import jsonschema
+    from contract_tools import CONTRACT
+
+    schema = CONTRACT["components"]["schemas"]["JobCreate"]["properties"]["options"]
+    assert schema.get("maxProperties") == 0, schema
+    client = make_client()
+    p = add_project(database)
+    for key, options in (("k1", {}), ("k2", {"anything": 1})):
+        allowed = jsonschema.Draft202012Validator(schema).is_valid(options)
+        answer = client.post(JOBS, json=body(p, key=key, options=options))
+        assert (answer.status_code == 201) == allowed, (options, answer.status_code)
