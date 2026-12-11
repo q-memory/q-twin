@@ -40,6 +40,7 @@ def test_development_needs_only_a_database_url_and_a_token():
     assert s.data == Path("data") and s.sources_file is None
     assert s.host_mode == "public"
     assert (s.worker_slots, s.worker_cores, s.worker_heartbeat_s, s.worker_lost_s) == (1, 1, 10, 60)
+    assert s.api_processes == 1
     assert s.sentry_dsn == ""
 
 
@@ -83,7 +84,7 @@ def test_every_problem_is_listed_at_once():
 
 
 @pytest.mark.parametrize("name", ["QTWIN_WORKER_SLOTS", "QTWIN_WORKER_CORES", "QTWIN_WORKER_HEARTBEAT_S",
-                                  "QTWIN_WORKER_LOST_S"])
+                                  "QTWIN_WORKER_LOST_S", "QTWIN_API_PROCESSES"])
 def test_worker_numbers_are_at_least_one(name):
     assert name in problems({**DEV, name: "0"})
 
@@ -166,3 +167,8 @@ def test_the_worker_starts_without_the_service_token(tmp_path):
     assert "QTWIN_ENGINE_TOKEN" in problems(production(tmp_path, QTWIN_ENGINE_TOKEN="short"))
     with pytest.raises(ConfigError, match="QTWIN_ENGINE_TOKEN"):
         load_settings(production(tmp_path, QTWIN_ENGINE_TOKEN="short"), token=False)
+
+
+def test_the_api_runs_the_number_of_processes_it_is_given():
+    assert load_settings({**DEV, "QTWIN_API_PROCESSES": "2"}).api_processes == 2
+    assert "QTWIN_API_PROCESSES" in problems({**DEV, "QTWIN_API_PROCESSES": "two"})

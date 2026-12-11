@@ -3,7 +3,7 @@
 export QTWIN_NODATA_TERMS ?= md/platform/nodata_terms.txt
 # The database tests use this PostgreSQL; `make db` starts it in a throwaway container.
 export QTWIN_TEST_DATABASE_URL ?= postgresql+psycopg://qtwin:qtwin@localhost:5433/qtwin
-.PHONY: install dev worker migrate db db-stop test lint imports nodata check lock image
+.PHONY: install dev worker migrate db db-stop test lint imports nodata check lock image test-image
 
 install:      ## create .venv and install the engine with its development tools
 	uv venv -q --allow-existing --python 3.12 .venv && uv pip install -q --python .venv/bin/python -e ".[engine,dev]"
@@ -55,3 +55,6 @@ IMAGE_VERSION ?= $(or $(shell git describe --tags --exact-match --match 'v[0-9]*
 image:        ## build the engine image q-twin-engine:<version> from the working tree, commit and version from git
 	docker build --build-arg QTWIN_GIT_COMMIT=$(IMAGE_COMMIT) --build-arg QTWIN_VERSION=$(IMAGE_VERSION) \
 		-t q-twin-engine:$(IMAGE_VERSION) .
+
+test-image:   ## start the image of `make image` from a folder with only compose.yaml and a settings file (Docker)
+	QTWIN_IMAGE_TESTS=1 .venv/bin/pytest -q tests/test_image_compose.py

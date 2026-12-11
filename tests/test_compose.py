@@ -78,11 +78,18 @@ def test_no_image_names_a_registry(compose):
         assert "/" not in image.split(":")[0], f"{name}: {image}"
 
 
-def test_the_api_migrates_before_it_serves(compose, dockerfile):
+def test_the_api_migrates_once_then_serves_with_its_processes(compose, dockerfile):
+    """The migration runs once, in the start command, before `engine.serve` starts the API's processes (G-01)."""
     command = compose["services"]["engine-api"].get("command") or dockerfile
     command = command if isinstance(command, str) else " ".join(command)
-    assert "alembic upgrade head" in command and "uvicorn" in command
-    assert command.index("alembic upgrade head") < command.index("uvicorn")
+    assert "alembic upgrade head" in command and "python -m engine.serve" in command
+    assert command.index("alembic upgrade head") < command.index("python -m engine.serve")
+    assert "uvicorn" not in command, "engine.serve starts uvicorn with the settings checked"
+
+
+def test_the_api_gets_its_number_of_processes(compose):
+    assert environment(compose["services"]["engine-api"])["QTWIN_API_PROCESSES"] == "${QTWIN_API_PROCESSES:-1}"
+    assert "QTWIN_API_PROCESSES" not in environment(compose["services"]["engine-worker"])
 
 
 def test_the_api_waits_for_a_healthy_database(compose):
@@ -161,21 +168,31 @@ def test_the_worker_container_has_one_cpu_and_memory_cap_from_variables(compose)
 
 
 def test_the_examples_folder_is_mounted_read_only_for_the_operator(compose):
-    """`python -m engine.examples load /examples` runs in engine-api (X-02). The folder is a compose variable whose
-    default is the repository's own made-up packs, so no default names a folder of the server."""
+    """`python -m engine.examples load /examples` runs in engine-api (X-02). The folder is a required variable with
+    no default: a default could only name a folder of a checkout, and a server has none (G-04), so a server's
+    settings must name its own folder. `.env.example` names this repository's made-up packs."""
     api = compose["services"]["engine-api"]
     mounts = [m for m in api["volumes"] if isinstance(m, str) and m.rsplit(":", 2)[1:2] == ["/examples"]]
     assert len(mounts) == 1, api["volumes"]
     match = VARIABLE.fullmatch(mounts[0].rsplit(":", 2)[0])
-    assert match and match.group(1) == "QTWIN_EXAMPLES_DIR" and match.group(2) == ":-", mounts[0]
-    default = match.group(3)
-    assert default.startswith("./") and (REPO / default).is_dir(), default
+    assert match and match.group(1) == "QTWIN_EXAMPLES_DIR" and match.group(2) == ":?", mounts[0]
     assert mounts[0].endswith(":/examples:ro")
     assert "/examples" not in str(compose["services"]["engine-worker"]["volumes"])
 
 
+def test_nothing_is_mounted_from_a_checkout(compose):
+    """On a server there is no checkout (G-04): no service mounts a path of this repository, and only engine-api
+    is built from it, which compose skips when the image is already loaded."""
+    for name, service in compose["services"].items():
+        for mount in service.get("volumes", []):
+            source = mount.rsplit(":", 2)[0] if isinstance(mount, str) else mount.get("source", "")
+            assert not source.startswith("."), f"{name} mounts {source}"
+    assert [name for name, service in compose["services"].items() if "build" in service] == ["engine-api"]
+
+
 def test_the_examples_folder_setting_is_in_the_example_file():
-    assert read_env_file(REPO / ".env.example").get("QTWIN_EXAMPLES_DIR", "").startswith("./")
+    folder = read_env_file(REPO / ".env.example").get("QTWIN_EXAMPLES_DIR", "")
+    assert folder.startswith("./") and (REPO / folder).is_dir(), folder
 
 
 def lock_pins() -> dict[str, list[str]]:

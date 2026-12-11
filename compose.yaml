@@ -1,5 +1,9 @@
 # Reference compose file: the engine alone, with its own PostgreSQL.
 #
+# It needs nothing else of this repository: with the image already loaded (`make image`, or `docker load` on a
+# server) it starts from a folder that holds only this file and a settings file. Only engine-api has `build:`,
+# and compose builds only when the image is missing or `--build` is given.
+#
 #   docker compose --env-file .env.example up -d --build      (development values; see README.md)
 #
 # Every value comes from a variable: from the --env-file, or from the shell, which wins over the file.
@@ -23,6 +27,8 @@ services:
       QTWIN_ENGINE_TOKEN: ${QTWIN_ENGINE_TOKEN:?the service token must be set}
       QTWIN_ENGINE_TOKEN_NEXT: ${QTWIN_ENGINE_TOKEN_NEXT:-}
       QTWIN_HOST_MODE: ${QTWIN_HOST_MODE:-public}
+      # The API's processes (engine.serve); each answers any request.
+      QTWIN_API_PROCESSES: ${QTWIN_API_PROCESSES:-1}
       # Health counts the workers heard from within the lost-worker timeout: the same values as the worker's.
       QTWIN_WORKER_HEARTBEAT_S: ${QTWIN_WORKER_HEARTBEAT_S:-10}
       QTWIN_WORKER_LOST_S: ${QTWIN_WORKER_LOST_S:-60}
@@ -31,8 +37,8 @@ services:
     volumes:
       - engine-data:/data
       # The example packs, read-only, for the operator: python -m engine.examples load /examples (README).
-      # The default is this repository's made-up packs; on a server, point QTWIN_EXAMPLES_DIR at its own folder.
-      - ${QTWIN_EXAMPLES_DIR:-./fixtures/engine/examples}:/examples:ro
+      # Required, with no default: .env.example names this repository's made-up packs, a server its own folder.
+      - ${QTWIN_EXAMPLES_DIR:?set QTWIN_EXAMPLES_DIR to the folder of example packs}:/examples:ro
     depends_on:
       postgres:
         condition: service_healthy

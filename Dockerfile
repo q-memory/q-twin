@@ -50,5 +50,6 @@ ENV QTWIN_GIT_COMMIT=${QTWIN_GIT_COMMIT} \
     QTWIN_DATA=/data
 
 EXPOSE 8000
-# engine-api: bring the database to the latest migration, then serve. engine-worker sets its own command.
-CMD ["sh", "-c", "alembic upgrade head && exec uvicorn engine.app:create_app --factory --host 0.0.0.0 --port 8000"]
+# engine-api: bring the database to the latest migration once, then serve with QTWIN_API_PROCESSES processes
+# (engine.serve checks the settings first). engine-worker sets its own command.
+CMD ["sh", "-c", "alembic upgrade head && exec python -m engine.serve"]

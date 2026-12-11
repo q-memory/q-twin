@@ -70,12 +70,26 @@ and no calibration plug-in. The image runs as a user without root rights (uid 10
 the queued jobs, answers no request and is given no service token. Set its CPU and memory caps with
 `QTWIN_WORKER_CPUS` and `QTWIN_WORKER_MEMORY` (below).
 
+### On a server: from a loaded image
+
+A server needs no checkout of this repository. Copy the image there (`docker save q-twin-engine:<version>` on the
+build machine, `docker load` on the server), and put two files in a folder: `compose.yaml` and a settings file with
+`QTWIN_ENV=production`, `QTWIN_VERSION` naming the loaded image, a token of at least 32 characters, the database
+values and `QTWIN_EXAMPLES_DIR`. Then:
+
+```sh
+docker compose --env-file .env up -d --no-build
+```
+
+A server's own file of changes (a published port, the API's processes) goes on top with a second `-f`; compose
+merges it into `compose.yaml`. `make test-image` starts the engine exactly so, from an empty folder, and checks it.
+
 ### Operator commands: the example projects
 
 The example projects are packs in a folder, loaded into the reserved workspace `_examples` and run like any other
-job. `engine-api` mounts the folder named by `QTWIN_EXAMPLES_DIR` read-only at `/examples`; its default is this
-repository's made-up packs (`fixtures/engine/examples`). On a server, set it to the server's own folder of example
-packs, one sub-folder per pack. Then, in this order:
+job. `engine-api` mounts the folder named by `QTWIN_EXAMPLES_DIR` read-only at `/examples`. The setting is
+required; `.env.example` names this repository's made-up packs (`fixtures/engine/examples`). On a server, set it to
+the server's own folder of example packs, one sub-folder per pack. Then, in this order:
 
 ```sh
 docker compose --env-file .env exec engine-api python -m engine.examples load /examples
@@ -88,6 +102,22 @@ docker compose --env-file .env exec engine-api python -m engine.examples run
 3. `engine-worker` runs those jobs and indexes each run when it ends; the examples then show their results.
 
 Run `load` again after changing a pack, then `run`.
+
+### Operator commands: after a restore
+
+A backup is a dump of the database and a copy of the data folder, taken one after the other while the engine
+works, so the two do not match exactly. Restore the database, then the data folder, then, before starting the
+engine:
+
+```sh
+docker compose --env-file .env run --rm --no-deps engine-api python -m engine.restore check
+docker compose --env-file .env run --rm --no-deps engine-api python -m engine.restore prune
+```
+
+`check` lists the indexed runs whose folder is not in the data folder and changes nothing (exit 1 when there are
+some). `prune` removes those index rows, one log line each; it refuses when the data folder holds no run at all,
+which is a volume that is not mounted. A run folder that no index row names is left alone. Then start the engine:
+a job the backup holds as running ends as `worker_lost`, and the queued jobs run.
 
 ### Without Docker
 
@@ -160,6 +190,7 @@ starts. In production (`QTWIN_ENV=production`) it refuses to start with the valu
 | `QTWIN_WORKER_CORES` | `1` | Cores per run: a study is started with `--workers` set to it |
 | `QTWIN_WORKER_HEARTBEAT_S` | `10` | Seconds between a worker's heartbeats |
 | `QTWIN_WORKER_LOST_S` | `60` | Seconds without a heartbeat after which a worker counts as lost; at least twice the heartbeat. `GET /v1/health` counts only the workers heard from within it |
+| `QTWIN_API_PROCESSES` | `1` | The API's processes in the image: `python -m engine.serve` starts that many, after the migration has run once. Each answers any request: nothing a request needs is kept in one process |
 | `QTWIN_GIT_COMMIT` | `unknown` | The commit the code was built from, reported by `GET /v1/health`. The image takes it as a build argument |
 | `SENTRY_DSN` | empty | Error reports. Empty means off; with a value, install the `sentry` extra |
 | `SENTRY_ENVIRONMENT` | the value of `QTWIN_ENV` | The environment name on error reports |
@@ -171,7 +202,7 @@ For the compose file only:
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | The database service's user, password and database. Letters and digits only in the password: it is written into a URL as it is |
 | `QTWIN_VERSION` | Build argument: the version recorded in the image, checked against the package's own |
 | `QTWIN_WORKER_CPUS`, `QTWIN_WORKER_MEMORY` | The CPU and memory caps of the `engine-worker` container (default `1` and `2g`). Set the CPUs to slots × cores, and leave the rest of the machine to web and PostgreSQL |
-| `QTWIN_EXAMPLES_DIR` | The folder of example packs, mounted read-only at `/examples` in `engine-api` (default `./fixtures/engine/examples`, the made-up packs of this repository) |
+| `QTWIN_EXAMPLES_DIR` | The folder of example packs, mounted read-only at `/examples` in `engine-api`. Required, with no default; `.env.example` names `./fixtures/engine/examples`, the made-up packs of this repository |
 
 The CPU and memory caps of the worker container belong in the compose file, not in the engine's settings.
 
@@ -200,6 +231,7 @@ Both tokens are accepted at once, so the token can be changed without downtime:
 | `make check` | All four: lint, import rules, no-data check, tests |
 | `make lock` | Write `constraints/engine.txt`, the image's dependencies with their hashes (`uv`, reads PyPI) |
 | `make image` | Build the image `q-twin-engine:<version>` from the working tree, with the commit and the version from git |
+| `make test-image` | Start the image built by `make image` from a folder that holds only `compose.yaml` and a settings file, as on a server, and check it (Docker; about a minute) |
 
 ## What is not included
 

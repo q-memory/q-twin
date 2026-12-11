@@ -33,6 +33,7 @@ class Settings:
     worker_cores: int
     worker_heartbeat_s: int
     worker_lost_s: int
+    api_processes: int
     sentry_dsn: str = field(repr=False)
     sentry_environment: str
     git_commit: str
@@ -82,6 +83,7 @@ def load_settings(environ: Mapping[str, str] | None = None, *, token: bool = Tru
         worker_cores=at_least_one("QTWIN_WORKER_CORES", "1"),
         worker_heartbeat_s=at_least_one("QTWIN_WORKER_HEARTBEAT_S", "10"),
         worker_lost_s=at_least_one("QTWIN_WORKER_LOST_S", "60"),  # silent this long: the worker is lost
+        api_processes=at_least_one("QTWIN_API_PROCESSES", "1"),  # engine-api's processes (engine.serve)
         sentry_dsn=get("SENTRY_DSN"),
         sentry_environment=get("SENTRY_ENVIRONMENT") or env,
         git_commit=get("QTWIN_GIT_COMMIT") or "unknown",  # written into the image when it is built
