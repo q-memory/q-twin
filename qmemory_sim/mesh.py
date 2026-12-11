@@ -31,7 +31,7 @@ import numpy as np
 Pair = tuple[int, int]
 Column = list[Pair]
 
-__all__ = ["clements_columns", "columns_for", "mzi_count", "longest_path_mzis", "mzi_pairs", "coupler", "transfer", "extinction_db",  # noqa: RUF022
+__all__ = ["clements_columns", "columns_for", "mzi_count", "longest_path_mzis", "mzi_pairs", "coupler", "column_steps", "transfer", "extinction_db",  # noqa: RUF022
            "CELLS", "cell_layout", "dual_arm_edges", "phase_rank",
            "decompose_theta_phi", "decompose_dual_arm", "compile_mesh"]
 
@@ -110,6 +110,50 @@ def dual_arm_edges(columns: list[Column]) -> list[tuple[int, int]]:
     return edges
 
 
+def column_steps(pairs: tuple[Pair, ...], edges: tuple[tuple[int, int], ...]
+                 ) -> list[tuple[range, np.ndarray, tuple[tuple[int, int], ...]]]:
+    """The walk of :func:`transfer`: runs of consecutive MZIs that touch different waveguides (a Clements column).
+
+    Each step is ``(cells, rows, after)``: the MZI indices, the waveguides they touch as ``[a₀, b₀, a₁, b₁, …]``,
+    and the edge phase shifters ``(index, mode)`` applied after the step's last MZI. A step ends at every MZI an edge
+    follows, so edges come exactly where the cell-by-cell order puts them.
+    """
+    key = (tuple((int(a), int(b)) for a, b in pairs), tuple((int(m), int(k)) for m, k in edges))
+    steps = _STEPS.get(key)
+    if steps is None:
+        if len(_STEPS) >= 64:
+            _STEPS.clear()
+        steps = _STEPS[key] = _column_steps(*key)
+    return steps
+
+
+#: The steps of the meshes walked in this process, by (pairs, edges).
+_STEPS: dict[tuple, list[tuple[range, np.ndarray, tuple[tuple[int, int], ...]]]] = {}
+
+
+def _column_steps(pairs: tuple[Pair, ...], edges: tuple[tuple[int, int], ...]
+                  ) -> list[tuple[range, np.ndarray, tuple[tuple[int, int], ...]]]:
+    after = {m for m, _ in edges}
+    steps, start, used = [], 0, set()
+
+    def close(stop: int) -> None:
+        rows = np.array([w for a, b in pairs[start:stop] for w in (a, b)], dtype=np.intp)
+        rows.setflags(write=False)
+        steps.append((range(start, stop), rows, tuple((e, k) for e, (m, k) in enumerate(edges) if m == stop - 1)))
+
+    for m, (a, b) in enumerate(pairs):
+        if a in used or b in used:
+            close(m)
+            start, used = m, set()
+        used.update((a, b))
+        if m in after:
+            close(m + 1)
+            start, used = m + 1, set()
+    if start < len(pairs):
+        close(len(pairs))
+    return steps
+
+
 def transfer(modes: int, pairs: list[Pair], kappa: np.ndarray, phases: np.ndarray, cell: str = "theta_phi",
              edges: list[tuple[int, int]] | None = None) -> np.ndarray:
     """Field transfer matrices for a batch of heater settings.
@@ -120,31 +164,37 @@ def transfer(modes: int, pairs: list[Pair], kappa: np.ndarray, phases: np.ndarra
     ``cell``: ``theta_phi`` (default) or ``dual_arm`` (module docstring). ``edges``: extra
     single-waveguide phase shifters as (after MZI index, mode); their phases follow the
     2·n_mzi cell phases in ``phases``.
+
+    Every cell's 2 × 2 matrix is built in one set of array steps, and the cells are applied a column at a time
+    (:func:`column_steps`): cells of one column touch different waveguides, so applying them together is applying
+    them one after the other. The products are the ones a cell-by-cell walk takes, so the result is the same to the
+    last bit (BUG-B05).
     """
     if cell not in CELLS:
         raise ValueError(f"unknown cell `{cell}`")
     phases = np.atleast_2d(phases)
-    s = phases.shape[0]
-    c1, c2 = coupler(kappa[:, 0]), coupler(kappa[:, 1])
+    s, nm = phases.shape[0], len(pairs)
     u = np.broadcast_to(np.eye(modes, dtype=complex), (s, modes, modes)).copy()
-    for m, (a, b) in enumerate(pairs):
-        p0, p1 = phases[:, 2 * m], phases[:, 2 * m + 1]
-        if cell == "dual_arm":
-            # T = C2 · diag(e^{iθ₁}, e^{iθ₂}) · C1
-            d_mid = np.stack([np.exp(1j * p0), np.exp(1j * p1)], -1)
-            t = c2[m] @ (d_mid[:, :, None] * c1[m][None])
-        else:
-            # T = C2 · diag(−e^{iθ}, 1) · C1 · diag(e^{iφ}, 1), built per setting
-            d_in = np.ones((s, 2), complex)
-            d_in[:, 0] = np.exp(1j * p1)
-            d_mid = np.ones((s, 2), complex)
-            d_mid[:, 0] = -np.exp(1j * p0)
-            t = c2[m] @ (d_mid[:, :, None] * (c1[m][None] * d_in[:, None, :]))
-        rows = u[:, [a, b], :]
-        u[:, [a, b], :] = t @ rows
-        for e, (after, mode) in enumerate(edges or ()):
-            if after == m:
-                u[:, mode, :] *= np.exp(1j * phases[:, 2 * len(pairs) + e])[:, None]
+    if nm == 0:
+        return u
+    c1, c2 = coupler(kappa[:nm, 0]), coupler(kappa[:nm, 1])
+    p0, p1 = phases[:, 0:2 * nm:2], phases[:, 1:2 * nm:2]
+    if cell == "dual_arm":
+        # T = C2 · diag(e^{iθ₁}, e^{iθ₂}) · C1
+        d_mid = np.stack([np.exp(1j * p0), np.exp(1j * p1)], -1)
+        t = c2 @ (d_mid[..., :, None] * c1)
+    else:
+        # T = C2 · diag(−e^{iθ}, 1) · C1 · diag(e^{iφ}, 1), built per setting
+        d_in = np.ones((s, nm, 2), complex)
+        d_in[..., 0] = np.exp(1j * p1)
+        d_mid = np.ones((s, nm, 2), complex)
+        d_mid[..., 0] = -np.exp(1j * p0)
+        t = c2 @ (d_mid[..., :, None] * (c1 * d_in[..., None, :]))
+    for cells, rows, after in column_steps(pairs, tuple(edges or ())):
+        k = len(cells)
+        u[:, rows, :] = (t[:, cells.start:cells.stop] @ u[:, rows, :].reshape(s, k, 2, modes)).reshape(s, 2 * k, modes)
+        for e, mode in after:
+            u[:, mode, :] *= np.exp(1j * phases[:, 2 * nm + e])[:, None]
     return u
 
 

@@ -23,7 +23,7 @@ from qmemory_sim import mesh, thermal
 
 from .model import Bench, ChipModel, FitReport
 
-__all__ = ["IdealCalibration", "decomposition_phases"]
+__all__ = ["IdealCalibration", "decomposition_phases", "forget_decompositions"]
 
 
 def _truth(bench: Bench) -> ChipModel:
@@ -39,8 +39,32 @@ def decomposition_phases(modes: int, pairs, u_target: np.ndarray) -> tuple[np.nd
     """
     if [tuple(p) for p in pairs] != mesh.mzi_pairs(mesh.clements_columns(modes)):
         raise ValueError("the analytic decomposition needs the MZIs in the Clements order of the mesh")
-    phases, d = mesh.decompose_theta_phi(u_target)
+    phases, d = _decomposed(u_target)
     return phases, -np.angle(d), np.zeros(modes)
+
+
+#: Decompositions done in this process, keyed by the target's exact bytes (BUG-B05). A study's targets are the same
+#: for every chip (one fixed seed draws them), so each is decomposed once per run, not once per chip. A target that
+#: differs in any bit is decomposed again. Emptied when full, so a long-lived process does not grow without bound.
+_DECOMPOSED: dict[tuple, tuple[np.ndarray, np.ndarray]] = {}
+_DECOMPOSED_MAX = 1024
+
+
+def _decomposed(u_target: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """``mesh.decompose_theta_phi(u_target)``, kept for the next call with the same target; returns copies."""
+    u = np.asarray(u_target)
+    key = (u.shape, u.dtype.str, u.tobytes())
+    kept = _DECOMPOSED.get(key)
+    if kept is None:
+        if len(_DECOMPOSED) >= _DECOMPOSED_MAX:
+            _DECOMPOSED.clear()
+        kept = _DECOMPOSED[key] = mesh.decompose_theta_phi(u)
+    return kept[0].copy(), kept[1].copy()
+
+
+def forget_decompositions() -> None:
+    """Drop the kept decompositions (tests)."""
+    _DECOMPOSED.clear()
 
 
 class IdealCalibration:

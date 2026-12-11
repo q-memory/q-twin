@@ -96,9 +96,17 @@ def test_the_numbers_served_are_rounded_up():
 
 
 def test_s2_on_32_modes_with_20_seeds_and_a_host_factor_of_1_5_fits_a_600_s_run_time_limit():
-    """About 320 s: before the crosstalk fix the same run needed more than 600 s."""
+    """About 40 s since BUG-B05 (about 320 s after the crosstalk fix; before it the same run needed more than 600 s)."""
     seconds = registry.job_seconds("S-2", 32, 20, "nominal", host_factor=1.5)
-    assert 300 < seconds < 600
+    assert 30 < seconds < 60
+
+
+def test_s5_and_s7_on_32_modes_with_a_host_factor_of_1_5_fit_a_60_minute_run_time_limit():
+    """BUG-B05: S-5 with 20 seeds about 19 minutes (27 before), S-7 with 25 seeds about 12.5 (at least 37 before)."""
+    s5 = registry.job_seconds("S-5", 32, 20, "nominal", host_factor=1.5)
+    s7 = registry.job_seconds("S-7", 32, 25, "nominal", host_factor=1.5)
+    assert 1000 < s5 < 1300
+    assert 650 < s7 < 850
 
 
 def test_between_two_sizes_the_time_lies_between_them():

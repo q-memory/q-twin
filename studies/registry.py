@@ -461,23 +461,24 @@ def not_loaded() -> dict[str, dict[str, Any]]:
 # --------------------------------------------------------------------------- estimates (BUG-B01)
 
 #: Seconds of one corner of a study, on the reference machine (a laptop) with one core per run, as the worker starts
-#: it: ``{modes: (fixed_s, per_seed_s, how)}``, ``how`` "measured" or "extrapolated". Measured 2026-12-11 (BUG-B01,
-#: after the crosstalk fix), nominal corner: demo-mesh-6 and demo-mesh-16 with 2 and 4 seeds, and a scratch copy of
-#: demo-mesh-16 set to 32 modes (S-2 with 2 and 4 seeds; S-1, S-3, S-4 and S-5 with 2). per_seed_s is the difference
-#: over 2 seeds and fixed_s what is left of the 2-seed run, at least 1 s; with a 2-seed run only, fixed_s is the
-#: 16-mode one and per_seed_s the rest. Where 2 and 4 seeds took the same time to 0.1 s, per_seed_s is that
-#: resolution's bound, 0.05 s. S-7 at 32 modes did not finish 2 seeds in 120 s, so its per_seed_s is the least that
-#: stopped run proves ((120.1 s − fixed) / 2); the power law from 6 and 16 modes gives only 38.5 s, which
-#: that run disproves. Rough on purpose: the answer it serves is "well under the limit", "near it" or "over it";
-#: every number is rounded up, because an estimate too low hides the warning. S-1 ignores its seeds; S-8 reads
-#: finished runs, and its time follows the number of packs it compares, not a size, so it has none.
+#: it: ``{modes: (fixed_s, per_seed_s, how)}``, ``how`` "measured" or "extrapolated". Measured 2026-12-11, nominal
+#: corner, on demo-mesh-6, demo-mesh-16 and a scratch copy of demo-mesh-16 set to 32 modes. S-2, S-5 and S-7 again
+#: after BUG-B05 (the mesh walked a column at a time, each target decomposed once per run): 2 and 4 seeds at 6 and
+#: 16 modes and S-2 at 32; S-5 and S-7 at 32 with 2 seeds. S-1, S-3 and S-4 are BUG-B01's (after the crosstalk fix):
+#: 2 and 4 seeds at 6 and 16 modes, 2 seeds at 32. per_seed_s is the difference over 2 seeds and fixed_s what is left
+#: of the 2-seed run, at least 1 s; with a 2-seed run only, fixed_s is the 16-mode one and per_seed_s the rest. Where
+#: 2 and 4 seeds took the same time to 0.1 s, per_seed_s is that resolution's bound, 0.05 s. Since BUG-B05 a target's
+#: decomposition is done for the first seed only, so it sits in fixed_s where both runs were made (S-2 at 32 modes:
+#: 5.7 s). Rough on purpose: the answer it serves is "well under the limit", "near it" or "over it"; every number is
+#: rounded up, because an estimate too low hides the warning. S-1 ignores its seeds; S-8 reads finished runs, and
+#: its time follows the number of packs it compares, not a size, so it has none.
 ESTIMATES: dict[str, dict[int, tuple[float, float, str]]] = {
     "S-1": {6: (1.8, 0.0, "measured"), 16: (1.8, 0.0, "measured"), 32: (1.8, 0.0, "measured")},
-    "S-2": {6: (2.0, 0.35, "measured"), 16: (1.5, 2.6, "measured"), 32: (1.0, 10.65, "measured")},
+    "S-2": {6: (1.8, 0.2, "measured"), 16: (2.3, 0.4, "measured"), 32: (5.7, 1.05, "measured")},
     "S-3": {6: (1.1, 0.05, "measured"), 16: (1.1, 0.05, "measured"), 32: (1.1, 0.2, "measured")},
     "S-4": {6: (1.1, 0.05, "measured"), 16: (1.1, 0.05, "measured"), 32: (1.1, 0.15, "measured")},
-    "S-5": {6: (1.5, 2.75, "measured"), 16: (2.8, 11.8, "measured"), 32: (2.8, 54.25, "measured")},
-    "S-7": {6: (1.3, 2.5, "measured"), 16: (1.0, 12.7, "measured"), 32: (1.0, 59.55, "extrapolated")},
+    "S-5": {6: (2.2, 2.05, "measured"), 16: (2.4, 8.45, "measured"), 32: (2.4, 37.45, "measured")},
+    "S-7": {6: (1.5, 1.35, "measured"), 16: (1.6, 4.2, "measured"), 32: (1.6, 19.7, "measured")},
 }
 #: The studies whose seeds a process pool spreads over a run's cores (``studies._chip.run_chips``).
 POOLED = ("S-2", "S-3", "S-4", "S-5", "S-7")
