@@ -187,3 +187,11 @@ def test_c11_the_run_holds_what_web_reads(tmp_path, monkeypatch):
     assert (chart["kind"], chart["unit"], chart["better"], chart["threshold"]) == ("line", "%", "lower", 1.0)
     assert chart["x"] == [1, 2] and s["spark"] == sorted(s["spark"])
     assert {g["status"] for g in r["gates"]} == {"calculated + inference"}
+
+
+def test_the_figure_holds_every_chip_beyond_40(tmp_path):
+    # the figure once kept 40 evenly spread chips of 50 and said nothing of the ones left out
+    d = run(DEMO, "nominal", PACKS, tmp_path, seeds="1000:50", targets=1, workers=1, perms=2)
+    with h5py.File(d / "results.h5") as f:
+        spark, x = f["summary"].attrs["spark"].tolist(), f["summary/chart"].attrs["x"].tolist()
+    assert x == list(range(1, 51)) and len(spark) == 50 and spark == sorted(spark)

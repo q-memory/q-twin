@@ -92,6 +92,8 @@ STUDY_ID = "S-2"
 TITLE = "Calibration yield"
 #: The line beside a pack that has no extinction gate, for reference only.
 EXTINCTION_REFERENCE_DB = (20, 25)
+#: The most ranked chips the figure holds: the engine's default most seeds (QTWIN_MAX_SEEDS), so a run is never thinned.
+FIGURE_CHIPS = 1000
 
 
 # --------------------------------------------------------------------------- one chip
@@ -299,7 +301,7 @@ def _finish(d, pack, adapter, inp, corner, root, rows, bench, params, choice, la
                                  encoding="utf-8")
     finish_root(root, started, overall, summary, progress=f"{n} of {n} seeds",
                 crosstalk="fitted" if params["fit_xt"] else "fixed")   # S-8 leaves out a run with crosstalk held fixed
-    errs, keep = np.sort(arr["a_mean"]) * 100, thin(n)
+    errs, keep = np.sort(arr["a_mean"]) * 100, thin(n, FIGURE_CHIPS)
     figure = chart("line", [i + 1 for i in keep], title="Mean amplitude error per virtual chip, best to worst",
                    x_label="virtual chip, ranked", y_label="mean ε_amp", unit="%", threshold=cal["thr"][0] if cal else None,
                    threshold_label=f"{cal['gate']} {cal['thr'][0]:g} % mean" if cal else "", better="lower")

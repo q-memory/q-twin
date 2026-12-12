@@ -225,6 +225,33 @@ def test_the_copy_is_the_workspaces_and_the_example_does_not_change(client, data
     assert client.get(f"/v1/projects/{copy}", params={"tenant": B}).status_code == 404
 
 
+def test_an_existing_copy_is_unchanged_after_its_example_is_loaded_again(client, database, storage, loaded):
+    copy = create(client, "example:demo-mesh-6").json()["project_id"]
+    run_id = "2026-12-10T09-00_s2_demo-mesh-6_nominal"
+    write_run(storage, run_id, copy, A)
+    index(database, storage, run_id, copy, A)
+
+    def seen():
+        return (client.get(f"/v1/projects/{copy}", params={"tenant": A}).json(),
+                client.get(f"/v1/projects/{copy}/versions/1", params={"tenant": A}).json(),
+                client.get("/v1/runs", params={"tenant": A, "project": copy}).json(),
+                client.get(f"/v1/runs/{run_id}", params={"tenant": A}).json())
+
+    before = seen()
+    assert before[0]["current_version"] == 1 and [r["run_id"] for r in before[2]] == [run_id]
+    # a corrected number in the example: loading it again saves the example's version 2
+    profile = loaded / "demo-mesh-6" / "profile.yaml"
+    old = "crosstalk_neighbour_pct: {label: \"Heater crosstalk, neighbour\", value: 3,"
+    assert old in profile.read_text(encoding="utf-8")
+    profile.write_text(profile.read_text(encoding="utf-8").replace(old, old.replace("value: 3,", "value: 4,")),
+                       encoding="utf-8")
+    assert [item.outcome for item in examples.load(database, loaded) if item.name == "demo-mesh-6"] == ["saved"]
+    example = client.get("/v1/projects/demo-mesh-6", params={"tenant": EXAMPLES}).json()
+    assert [v["n"] for v in example["versions"]] == [1, 2]
+    assert seen() == before
+    assert before[1]["files"]["profile"] != texts(loaded / "demo-mesh-6")["profile"]
+
+
 def test_a_repeated_key_returns_the_first_copy_and_saves_nothing_more(client, database, loaded):
     first = create(client, "example:demo-mesh-6").json()
     again = create(client, "example:demo-mesh-6")
