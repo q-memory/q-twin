@@ -14,6 +14,10 @@ Each study's entry may carry `estimate: {fixed_s, per_seed_s}` (BUG-B01, contrac
 this engine = fixed_s + per_seed_s × seeds, from the registry's measured constants, this engine's cores per run
 and its host factor. It is added when an answer is served (`with_estimates`), never stored with a version, so a new
 constant or setting applies at once.
+
+A design of more modes than this engine runs (`QTWIN_MAX_MODES`, BUG-B12) is served as not valid on this engine in
+the same place: `ok` false, one more error on `design.yaml`'s `modes`, every study not ready and no estimate. A save
+decides with that answer, and a version saved under a higher ceiling is read back with the ceiling in force.
 """
 from __future__ import annotations
 
@@ -89,10 +93,28 @@ def modes_of(files: Any) -> int | None:
     return modes if isinstance(modes, int) and not isinstance(modes, bool) else None
 
 
+def over_ceiling(answer: dict[str, Any], modes: int | None, max_modes: int) -> dict[str, Any] | None:
+    """BUG-B12: a copy of the answer for a design of more modes than this engine runs (`QTWIN_MAX_MODES`): not
+    valid on this engine (`ok` false, one more error, every study not ready); None for a design within it."""
+    if modes is None or modes <= max_modes:
+        return None
+    error = {"file": "design.yaml", "path": "modes",
+             "message": f"this engine runs designs of up to {max_modes} modes; this design has {modes}"}
+    return {**answer, "ok": False, "errors": [*answer.get("errors", []), error],
+            "studies": {sid: {**entry, "ready": False} for sid, entry in answer.get("studies", {}).items()}}
+
+
 def with_estimates(answer: dict[str, Any], files: Any, settings: Any) -> dict[str, Any]:
-    """A copy of a validate answer with each study's estimate for this engine, where the registry has one; a pack
-    that does not load gets none. The answer given is not changed (a version stores it as it is)."""
-    modes = modes_of(files) if answer.get("ok") else None
+    """A copy of a validate answer as this engine serves it: a design over the modes ceiling in force is not valid
+    here (`over_ceiling`, with no estimate); else each study gets its estimate for this engine, where the registry
+    has one; a pack that does not load gets none. The answer given is not changed (a version stores it as it is),
+    so a ceiling or a constant changed since the save applies at once."""
+    modes = modes_of(files)
+    capped = over_ceiling(answer, modes, settings.max_modes)
+    if capped is not None:
+        return capped
+    if not answer.get("ok"):
+        modes = None
     studies = {}
     for sid, entry in answer.get("studies", {}).items():
         found = registry.estimate(sid, modes, cores=settings.worker_cores, host_factor=settings.host_factor)

@@ -105,3 +105,111 @@ def test_the_contract_allows_only_an_empty_options_as_the_engine_does(make_clien
         allowed = jsonschema.Draft202012Validator(schema).is_valid(options)
         answer = client.post(JOBS, json=body(p, key=key, options=options))
         assert (answer.status_code == 201) == allowed, (options, answer.status_code)
+
+
+# ----- BUG-B12: a pack over the modes ceiling is not valid on this engine, wherever a validate answer is served
+
+VALIDATE, PROJECTS = "/v1/packs/validate", "/v1/projects"
+
+
+def with_modes(modes: int) -> dict[str, str]:
+    from test_jobs import texts
+    files = dict(texts())
+    assert "modes: 6\n" in files["design"]
+    files["design"] = files["design"].replace("modes: 6\n", f"modes: {modes}\n", 1)
+    return files
+
+
+def over_ceiling(answer: dict, modes: int, ceiling: int) -> None:
+    """`ok` false, one more error naming both numbers, and every study not ready with its other fields kept."""
+    from engine.api.packs import validate_files
+    plain = validate_files(with_modes(modes))
+    assert plain["ok"], "the pack is valid apart from its modes"
+    assert answer["ok"] is False
+    assert answer["errors"] == [{"file": "design.yaml", "path": "modes",
+                                 "message": f"this engine runs designs of up to {ceiling} modes; this design has "
+                                            f"{modes}"}]
+    assert set(answer["studies"]) == set(plain["studies"])
+    for sid, entry in answer["studies"].items():
+        assert entry == {**plain["studies"][sid], "ready": False}, sid
+    for key in ("warnings", "evidence", "worst_label"):
+        assert answer[key] == plain[key], key
+
+
+def test_validate_answers_a_pack_over_the_modes_ceiling_as_not_valid(client, auth):
+    from contract_tools import check
+    answer = client.post(VALIDATE, json={"files": with_modes(64)}, headers=auth)
+    assert answer.status_code == 200
+    check("POST", VALIDATE, answer)
+    over_ceiling(answer.json(), 64, 32)
+
+
+def test_validate_of_a_pack_at_the_modes_ceiling_is_unchanged(client, auth):
+    from engine.api.packs import validate_files, with_estimates
+    files = with_modes(32)
+    answer = client.post(VALIDATE, json={"files": files}, headers=auth).json()
+    assert answer["ok"] and answer["errors"] == []
+    assert answer == with_estimates(validate_files(files), files, dev_settings())
+    assert answer["studies"]["S-1"]["ready"] is True
+
+
+def new_project(client, key: str) -> str:
+    from test_jobs import A
+    made = client.post(PROJECTS, json={"tenant": A, "idempotency_key": key, "name": key, "from": "blank"})
+    assert made.status_code == 201, made.text
+    return made.json()["project_id"]
+
+
+def save(client, project_id: str, key: str, files: dict[str, str]):
+    from test_jobs import A
+    return client.post(f"{PROJECTS}/{project_id}/versions",
+                       json={"tenant": A, "idempotency_key": key, "files": files})
+
+
+def test_a_pack_over_the_modes_ceiling_is_not_saved(make_client, database):
+    from contract_tools import check
+    client = make_client()
+    p = new_project(client, "b12-save")
+    answer = save(client, p, "b12-v", with_modes(64))
+    assert answer.status_code == 200, answer.text
+    check("POST", "/v1/projects/{project}/versions", answer)
+    assert answer.json()["saved"] is False
+    over_ceiling(answer.json()["validate"], 64, 32)
+    with database.connect() as connection:
+        assert connection.execute(sa.select(sa.func.count()).select_from(pack_version)
+                                  .where(pack_version.c.project_id == p)).scalar_one() == 0
+    assert save(client, p, "b12-v", with_modes(32)).status_code == 201, "the key stays free; 32 modes are saved"
+
+
+def test_a_version_saved_under_a_higher_ceiling_is_served_as_not_valid_and_its_row_is_unchanged(make_client,
+                                                                                              database):
+    from contract_tools import check
+    from test_jobs import A
+    p = new_project(make_client(), "b12-read")
+    assert save(make_client(QTWIN_MAX_MODES="64"), p, "b12-v", with_modes(64)).status_code == 201
+    with database.connect() as connection:
+        before = connection.execute(sa.select(pack_version.c.validate).where(pack_version.c.project_id == p)).scalar_one()
+    assert before["ok"] is True and all("estimate" not in e for e in before["studies"].values())
+
+    path = f"{PROJECTS}/{p}/versions/1"
+    read = make_client().get(path, params={"tenant": A})
+    assert read.status_code == 200
+    check("GET", "/v1/projects/{project}/versions/{n}", read)
+    over_ceiling(read.json()["validate"], 64, 32)
+    again = save(make_client(), p, "b12-v", with_modes(64))      # the save's key repeated: its first answer, served now
+    assert again.status_code == 201 and again.json()["n"] == 1
+    over_ceiling(again.json()["validate"], 64, 32)
+    assert make_client(QTWIN_MAX_MODES="64").get(path, params={"tenant": A}).json()["validate"]["ok"] is True
+    with database.connect() as connection:
+        after = connection.execute(sa.select(pack_version.c.validate).where(pack_version.c.project_id == p)).scalar_one()
+    assert after == before
+
+
+def test_a_job_on_a_version_over_the_modes_ceiling_still_answers_the_400(make_client):
+    p = new_project(make_client(), "b12-job")
+    assert save(make_client(QTWIN_MAX_MODES="64"), p, "b12-v", with_modes(64)).status_code == 201
+    answer = make_client().post(JOBS, json=body(p, key="b12-j"))
+    refused(answer, 400, "pack_version")
+    assert answer.json()["error"]["message"] == (f"the pack of {p} version 1 has more modes than this engine's "
+                                                 "ceiling of 32")
+    assert make_client(QTWIN_MAX_MODES="64").post(JOBS, json=body(p, key="b12-j2")).status_code == 201

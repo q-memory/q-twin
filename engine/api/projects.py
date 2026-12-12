@@ -10,7 +10,8 @@ version 1 (a 400 when there is no such example); the copy is the workspace's own
 A version is `{n, files, form_state, validate, created}` and never changes. A save validates the six texts
 (`engine.api.packs.validate_files`): when `ok` it stores version n+1 with the whole answer and moves the project's
 `current_version` and `updated` in the same transaction; when not, it answers 200 `{saved: false, validate}`, stores
-nothing and leaves its key free.
+nothing and leaves its key free. A design over this engine's modes ceiling is not `ok` as served (`with_estimates`,
+BUG-B12), so it is not saved; a version read back is served with the ceiling in force, its stored answer unchanged.
 """
 from __future__ import annotations
 
@@ -236,9 +237,10 @@ def save_version(project: str, body: NewVersion, request: Request, response: Res
         return {"n": first["n"], "validate": with_estimates(first["validate"], first["files"], settings)}
     _check_form_state(body.form_state)
     answer = validate_files(body.files)
-    if not answer["ok"]:
+    served = with_estimates(answer, body.files, settings)     # with this engine's modes ceiling (BUG-B12)
+    if not served["ok"]:
         response.status_code = 200
-        return {"saved": False, "validate": with_estimates(answer, body.files, settings)}
+        return {"saved": False, "validate": served}
     with _db(request).begin() as connection:
         lock_project(connection, tenant, project)
         first = _version_by_key(connection, tenant, body.idempotency_key)    # a save with this key that just ended
@@ -246,7 +248,7 @@ def save_version(project: str, body: NewVersion, request: Request, response: Res
             return {"n": first["n"], "validate": with_estimates(first["validate"], first["files"], settings)}
         n = add_version(connection, tenant, project, body.files, answer, form_state=body.form_state,
                         key=body.idempotency_key)
-    return {"n": n, "validate": with_estimates(answer, body.files, settings)}
+    return {"n": n, "validate": served}
 
 
 def lock_project(connection: sa.Connection, tenant: str, project_id: str) -> sa.Row:
