@@ -16,7 +16,7 @@ import time
 import uuid
 from pathlib import Path
 
-import httpx
+import httpx2 as httpx  # the declared dev dependency (pyproject.toml), as the test client uses
 import pytest
 
 import engine
